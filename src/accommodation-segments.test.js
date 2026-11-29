@@ -44,7 +44,7 @@ test('Fulham suburb page exposes the couples offer and links to photos and the e
  const body=await renderListing({kind:'location',suburb:'fulham'},{properties:[],rooms:[]},{}).text();
  assert.match(body, /Granny flat for rent in Fulham for couples/);
  assert.match(body, /\$500 per week for a couple, bills included/);
- assert.match(body, /datetime="2026-11-11"/);
+ assert.doesNotMatch(body, /11 November 2026|2026-11-11/i);
  assert.match(body, /href="\/accommodation\/couples\/"/);
  assert.match(body, /href="\/enquire\?audience=couples&amp;location=Fulham"/);
 });
