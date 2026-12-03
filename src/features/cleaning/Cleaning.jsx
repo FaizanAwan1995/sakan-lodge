@@ -40,8 +40,8 @@ export default function Cleaning({db,today}) {
   if (!supabase) return <p>Sign in to the shared ledger to manage cleaning reminders.</p>;
   return <section>
     <div className="between screen-heading"><h1>Cleaning schedule</h1><button onClick={()=>setForm(empty(db.properties[0]?.id || '',today))}>Add shift</button></div>
-    <p>Each assigned resident receives an email at 9 am Adelaide time on cleaning day. Send reminder now brings that email forward.</p>
-    <p><strong>Bin nights</strong> · Clapham puts bins out Monday evening for Tuesday collection. Oaklands Park puts bins out Tuesday evening for Wednesday collection.</p>
+    <p>Each assigned resident receives an email at 9 am Adelaide time on cleaning day, or on bin night’s date if the bins need to go out earlier. Send reminder now brings that email forward.</p>
+    <p><strong>Bin nights</strong> · Clapham: Wednesday evening for Thursday collection. Pemberton Street (Oaklands Park): Tuesday evening for Wednesday collection. Cleaning dates are listed separately below.</p>
     {notice && <p role="status">{notice}</p>}
     {form && <form onSubmit={e=>{e.preventDefault();const {property_id,duty_date,first_person,second_person,complete}=form;change(form,{property_id,duty_date,first_person,second_person,complete});}}>
       <h2>{form.id?'Edit shift':'Add cleaning shift'}</h2>
