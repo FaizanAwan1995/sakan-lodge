@@ -18,8 +18,7 @@ function download(rows, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export default function FinancialReports({ db, today }) {
-  const [view,setView]=useState('property');
+export default function FinancialReports({ db, today, view='property' }) {
   const [mode, setMode] = useState('upcomingFortnight');
   const [fy, setFy] = useState(L.fyEndYear(today));
   const [month, setMonth] = useState(today.slice(0, 7));
@@ -35,14 +34,12 @@ export default function FinancialReports({ db, today }) {
   let report, reconciliation, error;
   try { report = createLedgerReport(db, { asOf: today, mode, fy, month, start, end }); reconciliation = reconcileReport(db,report); }
   catch (problem) { error = problem.message; }
+  if(view==='admins') return <AdminCollections db={db} today={today} download={download}/>;
   return <>
-    <h1>Reports</h1>
-    <div className="seg" aria-label="Report view"><button type="button" className={view==='property'?'on':''} onClick={()=>setView('property')}>Property reports</button><button type="button" className={view==='admins'?'on':''} onClick={()=>setView('admins')}>Admin collections</button></div>
-    {view==='admins' ? <AdminCollections db={db} today={today} download={download}/> : <>
-    <h2>Property reports</h2>
     <div className="report-controls">
-      <div className="seg">{[['fy','Financial year'],['month','Monthly'],['lastFortnight','Previous rent cycle'],['upcomingFortnight','Upcoming fortnight'],['custom','Date range']].map(([value,label]) =>
-        <button type="button" key={value} className={mode === value ? 'on' : ''} onClick={() => setMode(value)}>{label}</button>)}</div>
+      <label>Reporting period<select value={mode} onChange={e=>setMode(e.target.value)}>
+        {[['fy','Financial year'],['month','Monthly'],['lastFortnight','Previous rent cycle'],['upcomingFortnight','Upcoming fortnight'],['custom','Date range']].map(([value,label])=><option key={value} value={value}>{label}</option>)}
+      </select></label>
       {mode === 'fy' && <label>Financial year<select value={fy} onChange={(e) => setFy(Number(e.target.value))}>{years.map((y) => <option key={y} value={y}>{L.fyRange(y).label}</option>)}</select></label>}
       {mode === 'month' && <label>Month<select value={month} onChange={(e) => setMonth(e.target.value)}>{months.map((m) => <option key={m} value={m}>{new Date(m + '-01T00:00:00').toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</option>)}</select></label>}
       {mode === 'custom' && <div className="custom-range"><label>From<input type="date" min={L.LEDGER_START} value={start} onChange={(e) => setStart(e.target.value)} /></label><label>To<input type="date" min={L.LEDGER_START} value={end} onChange={(e) => setEnd(e.target.value)} /></label></div>}
@@ -106,6 +103,5 @@ export default function FinancialReports({ db, today }) {
       </div>
     </>}
     <TenantStatements db={db} today={today} />
-    </>}
   </>;
 }

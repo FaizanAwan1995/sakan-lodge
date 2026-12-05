@@ -10,8 +10,8 @@ export default function WebsitePhotos({db}){
  const rooms=segmentRooms(segment,db.rooms,profiles,roomProfiles),room=rooms.find(r=>r.id===roomId);
  if(isLocalMode)return <section className="card"><h1>Website photos</h1><p>Sign in to the shared Ledger to manage public photos.</p></section>;
  return <section className="website-photos" aria-label="Website photo management">
-  <h1>Website photos</h1><p>Choose a segment, then update its feature photos or an individual room gallery.</p>
-  <div className="website-photo-filters"><label>Accommodation segment<select value={segment} disabled={busy} onChange={e=>{setSegment(e.target.value);setRoomId('');}}>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>Photo gallery<select value={mode} disabled={busy} onChange={e=>setMode(e.target.value)}><option value="segment">Segment photos</option><option value="room">Room photos · bulk upload</option></select></label></div>
+  <div className="screen-heading"><h1>Website photos</h1></div>
+  <div className="website-photo-filters"><label>Accommodation segment<select value={segment} disabled={busy} onChange={e=>{setSegment(e.target.value);setRoomId('');}}>{Object.entries(labels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><label>Photo gallery<select value={mode} disabled={busy} onChange={e=>setMode(e.target.value)}><option value="segment">Segment photos</option><option value="room">Room photos</option></select></label></div>
   {error&&<p role="alert" className="err">{error}</p>}
   {mode==='segment'?<SegmentGallery key={segment} segment={segment} onBusy={setBusy}/>:<>
    <p>Choose a room and upload several photos at once. Each batch saves only to that room.</p>

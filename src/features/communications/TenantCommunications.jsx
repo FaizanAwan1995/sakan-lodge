@@ -142,7 +142,6 @@ export default function TenantCommunications({ db, today }) {
   return <section className="card tenant-communications" style={{ width: '100%', boxSizing: 'border-box', minWidth: 0, maxWidth: 1080, margin: '0 auto', padding: 'clamp(1rem, 3vw, 2rem)' }}>
     <style>{`.tenant-communications { overflow-wrap: anywhere; } .tenant-communications input:not([type="checkbox"]), .tenant-communications select, .tenant-communications textarea { max-width: 100%; min-width: 0; box-sizing: border-box; font-size: 16px; } .tenant-communications button { min-height: 44px; max-width: 100%; white-space: normal; } .tenant-communications input[type="checkbox"] { width: 18px; height: 18px; flex: 0 0 auto; vertical-align: middle; } .tenant-communications label { overflow-wrap: anywhere; } @media (max-width: 600px) { .tenant-communications { padding: 16px !important; } .tenant-communications h1 { font-size: clamp(1.55rem, 7vw, 2rem); } .tenant-communications button { width: 100%; } }`}</style>
     <header style={{ marginBottom: '1.5rem' }}>
-      <p style={{ textTransform: 'uppercase', letterSpacing: '.12em', fontSize: '.75rem', fontWeight: 700, opacity: .65, marginBottom: '.35rem' }}>Sakan Lodge · Communications</p>
       <h1 style={{ margin: 0 }}>Tenant emails</h1>
       <p style={{ marginTop: '.5rem', opacity: .8 }}>Select recipients, compose your message and review before sending.</p>
     </header>
@@ -193,7 +192,7 @@ export default function TenantCommunications({ db, today }) {
     {invalidCustomEmails.length > 0 && <p role="alert" className="err">Please correct the additional recipient email addresses before continuing.</p>}
     <p aria-live="polite"><strong>{emailList.length} unique recipient(s)</strong> ready for review.</p>
     <h2 style={{ marginTop: '1.75rem' }}>2. Compose message</h2>
-    <p><strong>CC (automatic):</strong> {reviewed ? preview.cc.join(', ') : 'Approved staff addresses are resolved when preparing the preview.'}</p>
+    {!reviewed && <small>Staff CC addresses appear in the preview.</small>}
     <label>Email purpose
       <select value={template} onChange={(e) => chooseTemplate(e.target.value)}>
         <option value="general">General notice</option>
@@ -212,7 +211,7 @@ export default function TenantCommunications({ db, today }) {
     <h2 style={{ marginTop: '1.75rem' }}>3. Review and send</h2>
     <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', marginTop: '1rem' }}>
       <button type="button" disabled={!canCompose || preparing || sending || needsReconciliation || isLocalMode} onClick={preparePreview}>{preparing ? 'Preparing…' : 'Preview email'}</button>
-      {reviewed && !isLocalMode && <button type="button" disabled={!canCompose || sending} onClick={send}>{sending ? 'Sending…' : `Confirm & Send (${emailList.length})`}</button>}
+
     </div>
     {needsReconciliation && <button type="button" onClick={() => { if (window.confirm('Have you checked Gmail Sent Mail and confirmed that another send is necessary?')) { setNeedsReconciliation(false); setSendError(''); } }}>I checked Sent Mail — allow another preview</button>}
     {sendError && <p role="alert" className="err">{sendError}</p>}
@@ -224,7 +223,8 @@ export default function TenantCommunications({ db, today }) {
       <p><strong>CC (automatic):</strong> {reviewed ? preview.cc.join(', ') : 'Approved staff addresses are resolved when preparing the preview.'}</p>
       <p><strong>Subject:</strong> {preview.subject}</p>
       <p style={{ whiteSpace: 'pre-wrap' }}>{preview.body}</p>
-      <p>No email is sent until you press Confirm & Send and approve the final confirmation.</p>
+      <p>No email is sent until you approve the final confirmation.</p>
+      {!isLocalMode && <button className="primary" type="button" disabled={!canCompose || sending} onClick={send}>{sending ? 'Sending…' : `Confirm & Send (${emailList.length})`}</button>}
     </div>}
   </section>;
 }

@@ -1,6 +1,7 @@
 import EnquiryInbox from './features/enquiries/EnquiryInbox.jsx';
 import {bedReference,bedChoices} from './bed-assignments.js';
 import {startSessionResume} from './session-resume.js';
+import {LEDGER_NAV, ledgerNavPath, reportView} from './ledger-ui.js';
 import {readLedgerVisit,saveLedgerVisit,LEDGER_ROUTES} from './ledger-routing.js';
 import WebsitePhotos from './features/website/WebsitePhotos.jsx';
 import IncomingAlerts from './features/notifications/IncomingAlerts.jsx';
@@ -240,10 +241,16 @@ function Main({ session, accountName, headerVisible, onSwitchLocal }) {
   const openTenant = (id) => { navigate(`/rooms/${id}`, {state:{from:location.pathname+location.search,scroll:window.scrollY}}); window.scrollTo(0,0); };
   const ctx = { db, d, today, reload, session, openTenant, quickPayment:setPaymentTenant, go: (t, pid) => {
     if(t==='rent' && pid) {setPaymentTenant(d.people.find(p => p.id === pid)?.billing_account_id || pid);return;}
-    setPayFor(pid ?? null); const route = t === 'today' ? '/home' : t==='rent' ? '/reports?view=transactions' : `/${t}`;
+    setPayFor(pid ?? null); const route = ledgerNavPath(t);
     navigate(route); window.scrollTo(0, 0);
   } };
-  const tabs = [['today', 'Home'], ['rooms', 'Rooms'], ['expenses', 'Expenses'], ['cleaning', 'Cleaning'], ['reports', 'Reports'], ['enquiries', 'Enquiries'], ['communications', 'Emails'], ['reservations', 'Reservations'], ['reviews', 'Reviews'], ['website-photos', 'Website photos'], ['activity', 'Activity']];
+  const others = LEDGER_NAV.slice(4);
+  const activeMore = others.some(([key]) => key === tab);
+  const navButton = ([key, label]) => <button type="button" key={key} className={tab===key?'on':''} aria-current={tab===key?'page':undefined} onClick={e => {
+    const menu=e.currentTarget.closest('details');
+    if(menu){ menu.open=false; menu.querySelector('summary')?.focus(); }
+    ctx.go(key);
+  }}>{label}</button>;
   return (
     <>
       <IncomingAlerts key={session.user.id} userId={session.user.id} />
@@ -251,27 +258,39 @@ function Main({ session, accountName, headerVisible, onSwitchLocal }) {
       <header className={`topbar ${headerVisible ? 'visible' : 'hidden'}`}>
         <div className="topbar-inner">
           <div className="topbar-brand"><img className="brand-logo" src={LOGO} alt="SAKAN Lodge" /><span>SAKAN Lodge</span></div>
-          <nav className="top-nav" aria-label="Ledger navigation">{tabs.map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} aria-current={tab === k ? 'page' : undefined} onClick={() => ctx.go(k)}>{l}</button>)}</nav>
+          <nav className="top-nav ledger-nav" aria-label="Ledger navigation">
+            {LEDGER_NAV.slice(0,4).map(navButton)}
+            <details className="ledger-more" onKeyDown={e=>{if(e.key==='Escape'&&e.currentTarget.open){e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus();}}}>
+              <summary className={activeMore?'on':''} aria-label={activeMore?`More Ledger tabs, current: ${others.find(([key])=>key===tab)?.[1]}`:'More Ledger tabs'}>More</summary>
+              <div className="ledger-more-panel">{others.map(navButton)}</div>
+            </details>
+          </nav>
         </div>
       </header>
-      <main className="pad" id="main-content" tabIndex="-1">
-        <header className="app-header">
-          <div className="app-brand"><div><strong>SAKAN Lodge</strong><small>Hospitality in its true sense</small><small className="brand-meta">{db.properties.length} properties · {db.people.filter((p) => p.start_date <= today && L.isActive(p, today)).length} residents</small><div className="account-switch"><span>Signed in as {accountName}</span>{isLocalMode ? <button type="button" onClick={onSwitchLocal}>Switch user</button> : <button type="button" onClick={signOut}>Switch user</button>}</div></div></div>
-          <time>{nice(today)}</time>
-        </header>
-        {!isLocalMode && !session.user.identities?.some(identity => identity.provider === 'google') && <section aria-label="Google account connection" className="card google-link-card">
-          <div className="google-link-info"><strong>Connect your Google account</strong><p className="muted">Link Google once to sign in faster next time. Your existing Sakan Lodge account and records stay the same.</p></div>
-          <button className="google-link-action" type="button" disabled={linkingGoogle} onClick={async () => {
-            setLinkingGoogle(true); setLinkMessage('');
-            try {
-              const { error } = await supabase.auth.linkIdentity({provider:'google',options:{redirectTo:window.location.origin+'/ledger/home'}});
-              if (error) throw error;
-            } catch(error) { setLinkMessage(errorMessage(error)); setLinkingGoogle(false); }
-          }}>{linkingGoogle ? 'Connecting…' : 'Link Google account'}</button>
-          {linkMessage && <p role="alert" className="err">{linkMessage}</p>}
-        </section>}
+      <main className="pad ledger-workspace" id="main-content" tabIndex="-1">
         {isLocalMode && <div className="local-banner"><strong>Local preview</strong><span>Saved only in this browser · not synced or backed up</span></div>}
-        {!isLocalMode && <div className="sync-status"><span>{refreshing ? 'Refreshing shared ledger…' : lastRefreshed ? `Shared data refreshed ${new Date(lastRefreshed).toLocaleTimeString('en-AU', {hour:'2-digit', minute:'2-digit'})}` : 'Loading shared ledger…'}</span><button type="button" className="small" disabled={refreshing} onClick={reload}>Refresh</button></div>}
+        <details className="ledger-account">
+          <summary>Account &amp; sync <span>{accountName}</span></summary>
+          <div className="ledger-account-body">
+            <p>{db.properties.length} properties · {db.people.filter(p=>p.start_date<=today&&L.isActive(p,today)).length} residents · <time dateTime={today}>{nice(today)}</time></p>
+            <div className="screen-actions">
+              {isLocalMode ? <button type="button" onClick={onSwitchLocal}>Switch user</button> : <button type="button" onClick={signOut}>Sign out / switch user</button>}
+              {!isLocalMode && <button type="button" disabled={refreshing} onClick={reload}>Refresh shared data</button>}
+            </div>
+            {!isLocalMode && <p role="status">{refreshing ? 'Refreshing shared ledger…' : lastRefreshed ? `Shared data refreshed ${new Date(lastRefreshed).toLocaleTimeString('en-AU', {hour:'2-digit', minute:'2-digit', timeZone:'Australia/Adelaide'})} Adelaide time` : 'Loading shared ledger…'}</p>}
+            {!isLocalMode && !session.user.identities?.some(identity=>identity.provider==='google') && <div>
+              <p>Link Google once to sign in faster. Your existing account and records stay the same.</p>
+              <button type="button" disabled={linkingGoogle} onClick={async()=>{
+                setLinkingGoogle(true); setLinkMessage('');
+                try {
+                  const {error}=await supabase.auth.linkIdentity({provider:'google',options:{redirectTo:window.location.origin+'/ledger/home'}});
+                  if(error) throw error;
+                } catch(error){setLinkMessage(errorMessage(error));setLinkingGoogle(false);}
+              }}>{linkingGoogle?'Connecting…':'Link Google account'}</button>
+              {linkMessage && <p role="alert" className="err">{linkMessage}</p>}
+            </div>}
+          </div>
+        </details>
         {tab === 'today' && <Today {...ctx} />}
         {tab === 'rooms' && <Rooms {...ctx} residentId={residentId || null} />}
         {tab === 'rent' && <Navigate to="/reports?view=transactions" replace />}
@@ -300,7 +319,7 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
   const legacyBonds = sum(d.people, (p) => p.legacy_bond_declared);
   const props = [...db.properties].sort((a, b) => a.name.localeCompare(b.name));
 
-  const SECTION_DEFAULT_ORDER = ['balanceHero', 'attention', 'propertyPulse', 'shortcuts', 'repairFollowUps', 'leaseReviews', 'schedule', 'bonds'];
+  const SECTION_DEFAULT_ORDER = ['balanceHero', 'attention', 'propertyPulse', 'repairFollowUps', 'leaseReviews', 'schedule', 'bonds'];
   const readStoredJson = (key, fallback) => {
     if (typeof window === 'undefined') return fallback;
     try {
@@ -315,7 +334,8 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
 
   const [sectionOrder, setSectionOrder] = useState(() => {
     const saved = readStoredJson('sakan-today-section-order', null);
-    return Array.isArray(saved) && saved.length === SECTION_DEFAULT_ORDER.length ? saved : SECTION_DEFAULT_ORDER;
+    const retained=Array.isArray(saved)?saved.filter(key=>SECTION_DEFAULT_ORDER.includes(key)):[];
+    return retained.length===SECTION_DEFAULT_ORDER.length && new Set(retained).size===SECTION_DEFAULT_ORDER.length ? retained : SECTION_DEFAULT_ORDER;
   });
 
   const [propertyOrder, setPropertyOrder] = useState(() => readStoredJson('sakan-property-order', null));
@@ -403,8 +423,6 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
         );
       case 'balanceHero':
         return <div className="hero"><small>Resident balances outstanding</small><b>{fmt(sum(behind, (p) => p.owed))}</b><small>Includes rent and resident utility charges.</small></div>;
-      case 'shortcuts':
-        return <div className="today-shortcuts"><button onClick={() => document.getElementById('home-tenant-search')?.focus()}>Find tenant / record payment</button><button onClick={() => go('rooms')}>Manage rooms & residents</button><button onClick={() => go('expenses')}>Open expenses</button></div>;
       case 'attention':
         return (
           <>
@@ -458,12 +476,12 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
 
   return (
     <>
+      <h1 className="screen-title">Today</h1>
       <section className="card home-tenant-search"><label htmlFor="home-tenant-search">Find any tenant</label><input id="home-tenant-search" type="search" value={tenantSearch} onChange={e=>setTenantSearch(e.target.value)} placeholder="Name, phone, email or tenant ID" />
       <small>Includes current, upcoming and past tenants.</small>
       {tenantSearch.trim() && accounts.filter(p=>householdMatches(p,tenantSearch,db.audit)).map(p=><div className="tenant-action-row" key={p.id}><button className="tenant-account-link" onClick={()=>openTenant(p.id)}><span>{p.name}<small>{d.props[p.property_id]?.name} · {L.isActive(p,today)?p.start_date>today?'Upcoming':'Current':'Past tenant'} · In {p.start_date}{p.end_date ? ` · Out ${p.end_date}` : ''}</small></span><b>{fmt(p.owed || p.credit)} {p.credit?'credit':'due'}</b></button><button className="small" onClick={()=>quickPayment(p.id)}>Record payment</button></div>)}
       {tenantSearch.trim() && !accounts.some(p=>householdMatches(p,tenantSearch,db.audit)) && <p>No tenants found.</p>}
       </section>
-      <h1 className="screen-title">Today</h1>
       {orderedSections.map((sectionId) => (
         <div
           key={sectionId}
@@ -528,7 +546,7 @@ function Rooms({ db, d, today, reload, residentId, go, openTenant }) {
       <div className="tenant-filters card"><label>Find tenant<input type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Name, tenant ID, email or phone" /></label>{query.trim() && <p>Search includes current, upcoming and past residents.</p>}<label>Show<select value={status} onChange={e => setStatus(e.target.value)}><option value="Active">Active residents</option><option value="Upcoming">Upcoming arrivals</option><option value="Checked out">Past residents</option><option value="all">All tenants</option></select></label></div>
       {[...db.properties].filter(p => effectiveStatus === 'Active' && !query || db.rooms.some(r=>r.property_id===p.id && roomResidents(accounts,r.id,db.audit).some(matches))).sort((a, b) => a.name.localeCompare(b.name)).map((p) => (
         <section key={p.id} className="property-group">
-          <h2><button className="link" onClick={() => setEdit({ type: 'house', data: p })}>{p.name} ⚙︎</button></h2>
+          <div className="between ledger-property-heading"><h2>{p.name}</h2><button type="button" className="small" aria-label={`Edit property: ${p.name}`} onClick={() => setEdit({type:'house',data:p})}>Property settings</button></div>
           {sortRoomsByRentUrgency(
             db.rooms.filter((r) => r.property_id === p.id && (query || status !== 'Active' ? roomResidents(accounts,r.id,db.audit).some(matches) : true)),
             d.people,
@@ -551,7 +569,7 @@ function Rooms({ db, d, today, reload, residentId, go, openTenant }) {
                   return (
                     <div className="row resident-row" key={x.id}>
                       <button className="resident-row-main" onClick={() => openTenant(x.id)}>
-                        <span className="resident-details"><strong className="resident-name">{x.name}</strong><small>{householdBed(r,x)}</small><small className="resident-profile-link">View profile & receipts →</small>
+                        <span className="resident-details"><strong className="resident-name">{x.name}</strong><small>{householdBed(r,x)} · <span className="resident-profile-link">Account →</span></small>
                           {x.end_date > today && <small>Checkout scheduled: {nice(x.end_date)}</small>}
                           <small>{['short', 'per_night'].includes(x.stay_type) ? `${fmt(x.nightly_rate)}/night` : `${fmt(L.billingTermsAt(x,today).weekly_rate)}/wk`} · Checked in {nice(x.start_date)}</small>
                           <small>{x.legacy_bond_declared ? `Bond ${fmt(x.bond)} marked paid in previous records ·` : `Bond received ${fmt(x.bond_paid)} / ${fmt(x.bond)} expected ·`} <span className={x.legacy_bond_declared ? 'muted' : bondToneClass}>{x.legacy_bond_declared ? 'Bond marked paid — original receipt not recorded' : bondStatusLabel(x.bond_status)}</span></small>
@@ -806,6 +824,7 @@ function Expenses({ db, d, today, reload, payFor }) {
   const blank = { date: today, category: 'Cleaning', amount: '', property_id: '', note: '', paid_from: 'business', reimbursed: false };
   const [f, setF] = useState(blank);
   const [editingId, setEditingId] = useState(null);
+  const [showExpense,setShowExpense]=useState(false);
   const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
   if (mode === 'elec') return <ElecBill db={db} d={d} today={today} done={() => { setMode('list'); reload(); }} />;
   if (mode === 'maintenance') return <Maintenance db={db} today={today} reload={reload} onBack={() => setMode('list')} />;
@@ -814,33 +833,33 @@ function Expenses({ db, d, today, reload, payFor }) {
   const house = (id) => db.properties.find((p) => p.id === id)?.name || 'Whole business';
   return (
     <>
-      <div className="seg section-switch" aria-label="Expenses and repairs">
-        <button type="button" className="on">Expenses</button>
-        <button type="button" onClick={() => setMode('maintenance')}>Repairs{db.maintenance?.filter((job) => job.status !== 'complete').length ? ` · ${db.maintenance.filter((job) => job.status !== 'complete').length}` : ''}</button>
-      </div>
-      <button className="primary" onClick={() => setMode('elec')}>Enter quarterly electricity bill</button>
-      <form onSubmit={async (e) => {
+      <div className="between screen-heading"><h1>Expenses</h1><div className="screen-actions">
+        {!showExpense && !editingId && <button type="button" className="primary" onClick={()=>setShowExpense(true)}>Add expense</button>}
+        <button type="button" onClick={() => setMode('maintenance')}>Repairs{db.maintenance?.filter(job=>job.status!=='complete').length ? ` · ${db.maintenance.filter(job=>job.status!=='complete').length}` : ''}</button>
+        <button type="button" onClick={() => setMode('elec')}>Quarterly electricity bill</button>
+      </div></div>
+      {(showExpense||editingId) && <form onSubmit={async (e) => {
         e.preventDefault();
         const row = { ...f, amount: +f.amount, property_id: nn(f.property_id), reimbursed: f.paid_from === 'personal' ? f.reimbursed : false };
         const ok = await save('expenses', row, editingId, `${editingId ? 'updated' : 'added'} ${f.category} expense ${fmt(f.amount)}`);
-        if (ok) { setF({ ...blank, category: f.category, property_id: f.property_id }); setEditingId(null); reload(); }
+        if (ok) { setF({ ...blank, category: f.category, property_id: f.property_id }); setEditingId(null); setShowExpense(false); reload(); }
       }}>
-        <h1>{editingId ? 'Edit expense' : 'Add expense'}</h1>
-        <label>Category</label>
-        <select value={f.category} onChange={set('category')}>
+        <h2>{editingId ? 'Edit expense' : 'New expense'}</h2>
+        <label htmlFor="expense-category">Category</label>
+        <select id="expense-category" value={f.category} onChange={set('category')}>
           {Object.entries(CATS).map(([g, cs]) => <optgroup key={g} label={g}>{cs.filter((c) => c !== 'Landlord rent').map((c) => <option key={c}>{c}</option>)}</optgroup>)}
         </select>
-        <label>Amount</label><input type="number" min="0.01" step="0.01" inputMode="decimal" value={f.amount} onChange={set('amount')} required />
-        <label>House</label>
-        <select value={f.property_id} onChange={set('property_id')}><option value="">Whole business</option>{db.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
-        <label>Note</label><input value={f.note} onChange={set('note')} />
-        <label>Date</label><input type="date" value={f.date} onChange={set('date')} required />
+        <label htmlFor="expense-amount">Amount</label><input id="expense-amount" type="number" min="0.01" step="0.01" inputMode="decimal" value={f.amount} onChange={set('amount')} required />
+        <label htmlFor="expense-property">House</label>
+        <select id="expense-property" value={f.property_id} onChange={set('property_id')}><option value="">Whole business</option>{db.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
+        <label htmlFor="expense-note">Note</label><input id="expense-note" value={f.note} onChange={set('note')} />
+        <label htmlFor="expense-date">Date</label><input id="expense-date" type="date" value={f.date} onChange={set('date')} required />
         <label>Paid from</label>
         <div className="seg">{['business', 'personal'].map((m) => <button type="button" key={m} className={f.paid_from === m ? 'on' : ''} onClick={() => setF({ ...f, paid_from: m })}>{m}</button>)}</div>
         {f.paid_from === 'personal' && <label><input type="checkbox" style={{ width: 'auto' }} checked={f.reimbursed} onChange={(e) => setF({ ...f, reimbursed: e.target.checked })} /> Already reimbursed</label>}
         <button className="primary">{editingId ? 'Save expense changes' : 'Add expense'}</button>
-        {editingId && <button type="button" className="small" onClick={() => { setEditingId(null); setF(blank); }}>Cancel edit</button>}
-      </form>
+        <button type="button" className="small" onClick={() => { setEditingId(null); setShowExpense(false); setF(blank); }}>Cancel</button>
+      </form>}
       <h2>Unreimbursed personal spending</h2>
       <div className="card between"><span>{personal.length} item(s)</span><b>{fmt(sum(personal, (e) => e.amount))}</b></div>
       {personal.map((e) => <div className="row" key={e.id}><span>{e.category} · {house(e.property_id)}<small>{nice(e.date)} {e.note}</small></span><button className="small" onClick={async () => { await save('expenses', { reimbursed: true }, e.id); reload(); }}>Mark reimbursed {fmt(e.amount)}</button></div>)}
@@ -941,12 +960,15 @@ function ElecBill({ db, d, today, done }) {
 /* ---------------- Reports ---------------- */
 function Reports(props) {
   const location=useLocation();const navigate=useNavigate();
-  const transactions=new URLSearchParams(location.search).get('view')==='transactions';
-  return <><div className="seg" aria-label="Report view"><button className={!transactions?'on':''} onClick={()=>navigate('/reports')}>Financial reports</button><button className={transactions?'on':''} onClick={()=>navigate('/reports?view=transactions')}>Transactions</button></div>{transactions?<AccountTransactions {...props}/>:<FinancialReports db={props.db} today={props.today}/>}</>;
+  const view=reportView(location.search);
+  const choices=[['property','Property reports','/reports'],['admins','Admin collections','/reports?view=admins'],['transactions','Transactions','/reports?view=transactions']];
+  return <section><h1>Reports</h1><div className="seg ledger-switcher" aria-label="Report view">
+    {choices.map(([key,label,path])=><button type="button" key={key} className={view===key?'on':''} aria-pressed={view===key} onClick={()=>navigate(path)}>{label}</button>)}
+  </div>{view==='transactions'?<AccountTransactions {...props}/>:<FinancialReports db={props.db} today={props.today} view={view}/>}</section>;
 }
 
 /* ---------------- Activity ---------------- */
-function Activity({ db, session, reload }) {
+function Activity({ db, reload }) {
   const [historyQuery,setHistoryQuery]=useState('');
   const activity=db.audit.filter(a=>JSON.stringify([a.action,a.tenant_name,a.tenant_id,a.at,a.reason,a.before_values,a.after_values]).toLowerCase().includes(historyQuery.trim().toLowerCase()));
   const backup = () => {
@@ -978,7 +1000,7 @@ function Activity({ db, session, reload }) {
   };
   return (
     <>
-      <div className="between"><h1>Activity</h1>{!isLocalMode && <button className="small" onClick={() => signOut()}>Sign out {session.user.email}</button>}</div>
+      <div className="screen-heading"><h1>Activity</h1></div>
       {isLocalMode && <div className="card"><h2>Local data backup</h2><p className="muted">Keep a copy of this browser ledger somewhere safe. A backup contains resident contact details and financial records. Restoring replaces the current browser data.</p><div className="backup-actions"><button type="button" className="small" onClick={backup}>Download backup</button><label className="small">Restore backup<input type="file" accept="application/json,.json" onChange={restore} /></label></div></div>}
       <ReservationActivity />
       <label>Search all activity<input type="search" value={historyQuery} onChange={e=>setHistoryQuery(e.target.value)} placeholder="Tenant, date, room ID or transaction reference"/></label>

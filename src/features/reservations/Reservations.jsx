@@ -204,7 +204,11 @@ export default function Reservations({ db, reload }) {
       className="reservation-workspace"
       aria-label="Reservation management"
     >
-      <button
+      <div className="between screen-heading">
+        <h1>Reservations &amp; listings</h1>
+        <div className="screen-actions">
+          <button type="button" disabled={busy} onClick={() => run(refresh)}>Refresh</button>
+          <button type="button" className="primary"
         disabled={busy}
         onClick={() => {
           setCreating((x) => !x);
@@ -212,8 +216,27 @@ export default function Reservations({ db, reload }) {
           setView("reservations");
         }}
       >
-        New staff reservation request
+        {creating ? "Close request form" : "New reservation"}
       </button>
+        </div>
+      </div>
+      <details className="ledger-help"><summary>How reservation approval works</summary>
+        <p>Prepare an agreement, review and send the signing link, then review the returned signatures. Only administrator approval allocates residents to a room.</p>
+      </details>
+      <div className="seg ledger-switcher" aria-label="Reservation view">
+        {["reservations", "listings", "blocks"].map((v) => (
+          <button
+            key={v}
+            type="button" className={view === v ? "on" : ""} aria-pressed={view === v}
+            onClick={() => {
+              setView(v);
+              setSelected(null);
+            }}
+          >
+            {({reservations:"Requests",listings:"Public listings",blocks:"Room blocks"})[v]}
+          </button>
+        ))}
+      </div>
       {creating && (
         <CreateRequest
           db={db}
@@ -223,29 +246,6 @@ export default function Reservations({ db, reload }) {
           }}
         />
       )}
-      <div className="between">
-        <h1>Reservations & listings</h1>
-        <button disabled={busy} onClick={() => run(refresh)}>
-          Refresh
-        </button>
-      </div>
-      <p>
-        Prepare an agreement, send its signing link, then review the returned signatures here. Only administrator approval allocates tenants to a room. Signing invitations require review before sending.
-      </p>
-      <div className="screen-actions">
-        {["reservations", "listings", "blocks"].map((v) => (
-          <button
-            key={v}
-            className={view === v ? "primary" : ""}
-            onClick={() => {
-              setView(v);
-              setSelected(null);
-            }}
-          >
-            {v}
-          </button>
-        ))}
-      </div>
       {error && (
         <p role="alert" className="err">
           {error}
