@@ -10,13 +10,16 @@ import AccountPayment from './AccountPayment.jsx';
 import AccountTransactions from './AccountTransactions.jsx';
 import BillingSchedule from './BillingSchedule.jsx';
 import { accountSummary, billingTermsAt } from '../../ledger.js';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import LedgerTabs from '../../components/LedgerTabs.jsx';
 import { Link } from 'react-router-dom';
 import AdminTenantActions from '../reservations/AdminTenantActions.jsx';
 import TenantStatements from '../reports/TenantStatements.jsx';
 import { tenantReference, tenantStatus, occupancyEnd } from '../../tenant-model.js';
 import { supabase, isLocalMode, removeTestTenant, updateTenantDetails } from '../../store.js';
 import { fmt, nice } from '../../lib/formatters.js';
+
+const ACCOUNT_TABS = [['account','Account'],['details','Details'],['history','Stay history'],['invoices','Invoices'],['documents','Documents']];
 
 export default function TenantAccount({ person, db, today, reload, onEdit, onSchedule, onPayment, onRemoved, backLabel = 'Rooms & residents' }) {
   const [receipt,setReceipt]=useState(null);
@@ -26,7 +29,19 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
   const [settlement,setSettlement]=useState(false);
   const [bondReceipt,setBondReceipt]=useState(false);
   const [bondEdit,setBondEdit]=useState(false);
-  const [rentEdit,setRentEdit]=useState(false);
+  const [accountJump,setAccountJump]=useState(null);
+  const transactionsTarget=useRef(null);
+  const billingTarget=useRef(null);
+  useEffect(() => {
+    if (tab !== 'account' || !accountJump) return;
+    const target = accountJump === 'billing' ? billingTarget.current?.querySelector('details') : transactionsTarget.current;
+    if (accountJump === 'billing' && target) target.open = true;
+    const focus = accountJump === 'billing' ? target?.querySelector('summary') : target;
+    focus?.focus({preventScroll:true});
+    target?.scrollIntoView({block:'start'});
+    setAccountJump(null);
+  }, [tab, accountJump]);
+  const jumpToAccount = target => { setTab('account'); setAccountJump(target); };
   const [bondAmount,setBondAmount]=useState(String(person.bond ?? 0));
   const [bondReason,setBondReason]=useState('');
   const [bondBusy,setBondBusy]=useState(false);
@@ -95,9 +110,8 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
   return <section className="tenant-account">
     <button type="button" className="small" onClick={onRemoved}>← {backLabel}</button>
     <div className="between screen-heading"><div><h1>{person.name}</h1><p>{status} · {property?.name || 'Unassigned property'} · {bedReference(room,person.bed_number) || 'No room'}</p></div><button type="button" onClick={onEdit}>Edit details</button></div>
-    <section className="card tenant-essential"><div className="between"><h2>Tenant overview</h2><span className="tenant-reference">{tenantReference(person)}</span></div><dl className="tenant-facts"><div><dt>Email</dt><dd>{person.email?<a href={`mailto:${person.email}`}>{person.email}</a>:<button className="link" onClick={onEdit}>Add email</button>}</dd></div><div><dt>Phone</dt><dd>{person.phone?<a href={`tel:${person.phone}`}>{person.phone}</a>:<button className="link" onClick={onEdit}>Add phone</button>}</dd></div><div><dt>Room & property</dt><dd>{property?.name||'Unassigned'} · {bedReference(room,person.bed_number)||'No room'}</dd></div><div><dt>Agreed rent</dt><dd>{person.stay_type==='long'?`${fmt(terms.weekly_rate)} / week · ${fmt(terms.weekly_rate*2)} / fortnight`:`${fmt(person.nightly_rate)} / night`} {person.stay_type==='long'&&!person.checked_out_at&&<button type="button" className="small" onClick={()=>setRentEdit(v=>!v)}>Update rent</button>}</dd></div><div><dt>Check-in</dt><dd>{nice(person.start_date)}</dd></div><div><dt>Departure</dt><dd>{occupancyEnd(person)?nice(occupancyEnd(person)):'Ongoing stay'}</dd></div><div><dt>Bond</dt><dd>{fmt(person.bond_held)} held · {fmt(person.bond)} expected</dd></div><div><dt>Last recorded rent payment</dt><dd>{latest?`${fmt(latest.amount)} · ${nice(latest.date)} · ${latest.method}`:'No recorded rent payment'}</dd></div></dl>{person.paid_up_to&&<p className="muted">Imported paid-through baseline: {nice(person.paid_up_to)}. Later recorded payments are listed separately below.</p>}{person.legacy_bond_declared>0&&<p className="muted">Bond marked paid in the old profile; original receipt needs reconciliation.</p>}<div className="account-actions"><button className="primary" onClick={()=>setPastInvoice(true)}>Generate past fortnight invoice</button>{latest&&<button className="primary" onClick={()=>setReceipt(latest)}>Create / email invoice for last payment</button>}<button className="primary" onClick={()=>setTab('invoices')}>Invoices · download &amp; email</button></div></section>
-    {rentEdit&&<BillingSchedule key={JSON.stringify(raw.billing_schedule)} initiallyOpen person={raw} property={property} today={today} reload={reload}/>}
-    <div className="seg" aria-label="Tenant account sections">{['account','details','history','invoices','documents'].map(x=><button key={x} className={tab===x?'on':''} onClick={()=>setTab(x)}>{x[0].toUpperCase()+x.slice(1)}</button>)}</div>
+    <section className="card tenant-essential"><div className="between"><h2>Tenant overview</h2><span className="tenant-reference">{tenantReference(person)}</span></div><dl className="tenant-facts"><div><dt>Email</dt><dd>{person.email?<a href={`mailto:${person.email}`}>{person.email}</a>:<button className="link" onClick={onEdit}>Add email</button>}</dd></div><div><dt>Phone</dt><dd>{person.phone?<a href={`tel:${person.phone}`}>{person.phone}</a>:<button className="link" onClick={onEdit}>Add phone</button>}</dd></div><div><dt>Room & property</dt><dd>{property?.name||'Unassigned'} · {bedReference(room,person.bed_number)||'No room'}</dd></div><div><dt>Agreed rent</dt><dd>{person.stay_type==='long'?`${fmt(terms.weekly_rate)} / week · ${fmt(terms.weekly_rate*2)} / fortnight`:`${fmt(person.nightly_rate)} / night`} {person.stay_type==='long'&&!person.checked_out_at&&<button type="button" className="small" onClick={()=>jumpToAccount('billing')}>Update rent</button>}</dd></div><div><dt>Check-in</dt><dd>{nice(person.start_date)}</dd></div><div><dt>Departure</dt><dd>{occupancyEnd(person)?nice(occupancyEnd(person)):'Ongoing stay'}</dd></div><div><dt>Bond</dt><dd>{fmt(person.bond_held)} held · {fmt(person.bond)} expected</dd></div><div><dt>Last recorded rent payment</dt><dd>{latest?`${fmt(latest.amount)} · ${nice(latest.date)} · ${latest.method}`:'No recorded rent payment'}</dd></div></dl>{person.paid_up_to&&<p className="muted">Imported paid-through baseline: {nice(person.paid_up_to)}. Later recorded payments are listed separately below.</p>}{person.legacy_bond_declared>0&&<p className="muted">Bond marked paid in the old profile; original receipt needs reconciliation.</p>}<div className="account-actions"><button className="primary" onClick={()=>setPastInvoice(true)}>Generate past fortnight invoice</button>{latest&&<button className="primary" onClick={()=>setReceipt(latest)}>Create / email invoice for last payment</button>}<button className="primary" onClick={()=>setTab('invoices')}>Invoices · download &amp; email</button></div></section>
+    <LedgerTabs label="Tenant account sections" tabs={ACCOUNT_TABS} selected={tab} onSelect={setTab}>
     {tab==='account' && <>
       <div className="account-metrics">
         <section className="card"><small>Outstanding</small><strong className={person.owed?'err':'ok'}>{fmt(person.owed)}</strong><small>{fmt(summary.overdue)} overdue · {fmt(summary.dueToday)} due today</small></section>
@@ -111,21 +125,21 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
         <p className="muted">{fmt(person.bond_applied)} applied to rent/charges · {fmt(person.bond_deducted)} other deductions · {fmt(person.bond_refunded)} refunded</p>
         {bondEdit&&<form onSubmit={saveBondAmount}><label>Expected bond (AUD)<input type="number" min="0" step="0.01" required value={bondAmount} onChange={e=>setBondAmount(e.target.value)}/></label><label>Reason for adjustment<input required minLength={5} value={bondReason} onChange={e=>setBondReason(e.target.value)} placeholder="Why is the expected bond changing?"/></label><p className="muted">Editing the expected bond does not create a payment or send a receipt.</p><div className="account-actions"><button className="primary" type="submit" disabled={bondBusy||bondReason.trim().length<5}>{bondBusy?'Saving…':'Save bond amount'}</button><button type="button" onClick={()=>setBondEdit(false)}>Cancel</button></div></form>}
         {person.legacy_bond_declared>0&&<p className="muted">This bond was marked paid in an older profile, but its receipt has not been verified. Record the original transaction using the actual received date; do not assume the status proves payment.</p>}
-        <div className="account-actions"><button className="primary" type="button" onClick={()=>setBondReceipt(true)}>{person.legacy_bond_declared>0?'Record verified original bond payment':'Record bond payment'}</button><button type="button" onClick={()=>setTab('invoices')}>Bond receipt history</button><button type="button" disabled={!(person.bond_held>0)} onClick={()=>setSettlement(true)}>Settle &amp; refund bond</button></div>
+        <div className="account-actions"><button className="primary" type="button" onClick={()=>setBondReceipt(true)}>{person.legacy_bond_declared>0?'Record verified original bond payment':'Record bond payment'}</button><button type="button" onClick={()=>jumpToAccount('transactions')}>Find bond receipts</button><button type="button" disabled={!(person.bond_held>0)} onClick={()=>setSettlement(true)}>Settle &amp; refund bond</button></div>
         <p className="muted">New bond payments create a numbered bond receipt and queue email. Existing recorded payments appear below in Transactions, where you can open or issue the receipt.</p>
        </section>
       <StaySummary person={person} today={today}/>
-      <AccountTransactions db={db} d={{people:[person]}} personId={person.id} today={today} reload={reload} onInvoices={()=>setTab('invoices')}/>
+      <div ref={transactionsTarget} tabIndex={-1} aria-label="Tenant transactions" className="ledger-account-jump">
+        <AccountTransactions db={db} d={{people:[person]}} personId={person.id} today={today} reload={reload} onInvoices={()=>setTab('invoices')}/>
+      </div>
       <details className="card"><summary>Statement — charges, payments and running balance</summary><TenantStatements db={db} today={today} fixedPersonId={person.id}/></details>
-      <BillingSchedule key={JSON.stringify(raw.billing_schedule)} person={raw} property={property} today={today} reload={reload}/>
+      <div ref={billingTarget} className="ledger-account-jump">
+        <BillingSchedule key={JSON.stringify(raw.billing_schedule)} person={raw} property={property} today={today} reload={reload}/>
+      </div>
       {charge && <AccountPayment person={person} db={db} today={today} reload={reload} initialKind="charge" onClose={()=>setCharge(false)}/>}
     </>}
-    {tab==='invoices' && <><RentInvoices person={person}/><AccountTransactions db={db} d={{people:[person]}} personId={person.id} today={today} reload={reload} onInvoices={()=>setTab('invoices')}/></>}
+    {tab==='invoices' && <><RentInvoices person={person}/><div className="account-actions"><button type="button" onClick={()=>jumpToAccount('transactions')}>Find a payment or issue a receipt</button></div></>}
     {tab==='history' && <StayHistory person={person} db={db} today={today}/>}
-    {pastInvoice&&<PastFortnightInvoice person={person} today={today} onClose={()=>setPastInvoice(false)} onInvoices={()=>setTab('invoices')}/>}
-    {receipt&&<PaymentReceipt key={receipt.id} payment={receipt} onClose={()=>setReceipt(null)} onInvoices={()=>setTab('invoices')}/>}
-    {settlement && <BondSettlement person={person} reload={reload} onClose={()=>setSettlement(false)}/>}
-    {bondReceipt && <AccountPayment person={person} db={db} today={today} reload={reload} initialKind="bond" onClose={()=>setBondReceipt(false)}/>}
     {tab==='details' && <>
       <section className="card"><h2>Stay & contact</h2><p>Arrives {nice(person.start_date)}{person.checked_out_at ? ` · Departed ${nice(occupancyEnd(person))}` : person.end_date ? ` · Departure ${nice(person.end_date)}` : ''}</p><p>{person.email || 'No email'}<br />{person.phone || 'No phone'}</p><p>{person.stay_type==='long'?`${fmt(terms.weekly_rate)}/week`:`${fmt(person.nightly_rate)}/night`}</p><p className="tenant-reference">Tenant ID <code>{tenantReference(person)}</code></p><button className="small" onClick={async()=>{try{await navigator.clipboard.writeText(person.id);setCopied(true);}catch{setError('Unable to copy. Select the tenant ID above.');}}}>{copied?'Copied':'Copy tenant ID'}</button></section>
     <section className="card"><h2>Manage tenancy</h2><p>Checkout frees the bed. Clearing dues records an admin credit. Neither action deletes the financial history.</p>
@@ -134,7 +148,6 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
       <p className="muted">Approved, ready website listings use the same occupancy records. <Link to="/reservations">Bookings & listing readiness</Link></p>
     </section>
     </>}
-    {error && <p role="alert" className="err">{error}</p>}
     {tab==='documents' && <><ApplicantDetails personId={person.id}/><section className="card"><h2>Resident documents</h2>{person.document_url ? <a href={person.document_url} target="_blank" rel="noreferrer">Open resident document</a> : <p>No resident document link.</p>}<p>{person.document_notes}</p></section>
     <details className="card" open><summary>Bookings & contracts</summary><p>Contracts keep the details agreed at the time. Current contact details are edited in this account.</p>{bookingError && <p role="alert">{bookingError}</p>}{!bookingError && !bookings.length && <p>No linked online bookings.</p>}{bookings.map(booking => <section key={booking.id}><h3>{booking.reservation_code} · {booking.status}</h3>{[...(booking.contracts || [])].sort((a,b) => b.version-a.version).map(contract => <p key={contract.id}>Version {contract.version} · {contract.status}{contract.signed_at&&<> · Signed {new Date(contract.signed_at).toLocaleString("en-AU",{timeZone:"Australia/Adelaide"})} by {contract.signed_by}</>}{contract.document_path && <button type="button" className="small" onClick={() => download(contract,contract.document_path,booking.reservation_code)}>Open PDF</button>}{contract.signed_document_path && <button type="button" className="small" onClick={() => download(contract,contract.signed_document_path,booking.reservation_code)}>Signed copy</button>}</p>)}</section>)}</details>
     </>}
@@ -142,5 +155,11 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
       {hasFinance || bookings.length ? <p>Recorded financial history or a linked booking prevents deletion.</p> : <form onSubmit={remove}><label>Reason<input required minLength={5} disabled={busy} value={reason} onChange={e => setReason(e.target.value)} /></label><button type="submit" disabled={busy}>{busy ? 'Removing…' : 'Remove test tenant'}</button></form>}
 
     </details>}
+    </LedgerTabs>
+    {pastInvoice&&<PastFortnightInvoice person={person} today={today} onClose={()=>setPastInvoice(false)} onInvoices={()=>setTab('invoices')}/>}
+    {receipt&&<PaymentReceipt key={receipt.id} payment={receipt} onClose={()=>setReceipt(null)} onInvoices={()=>setTab('invoices')}/>}
+    {settlement && <BondSettlement person={person} reload={reload} onClose={()=>setSettlement(false)}/>}
+    {bondReceipt && <AccountPayment person={person} db={db} today={today} reload={reload} initialKind="bond" onClose={()=>setBondReceipt(false)}/>}
+    {error && <p role="alert" className="err">{error}</p>}
   </section>;
 }

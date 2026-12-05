@@ -176,3 +176,9 @@ pre { max-width:100%; overflow:auto; font-size:13px; line-height:1.6; }
  .ledger-workspace .screen-actions button{white-space:normal;overflow-wrap:anywhere}
  .ledger-account-body .screen-actions{display:flex;flex-wrap:wrap}
 }
+
+/* One section control and a clear focus target on narrow or keyboard layouts. */
+.ledger-section-tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 12px}
+.ledger-section-tabs button{flex:1 1 95px;min-width:0;min-height:44px;white-space:normal}
+.ledger-section-tabs button:focus-visible,.ledger-account-jump:focus-visible{outline:3px solid var(--brand-deep);outline-offset:3px}
+.ledger-account-jump,.ledger-account-jump>details{scroll-margin-top:100px}

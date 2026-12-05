@@ -19,3 +19,13 @@ test('report view preserves transaction deep links and defaults safely for unkno
  assert.equal(reportView('?view=other'),'property');
  assert.equal(reportView(),'property');
 });
+
+test('section keyboard navigation wraps and leaves native activation alone', async()=>{
+ const {ledgerTabTarget}=await import('./ledger-ui.js');
+ assert.equal(ledgerTabTarget('ArrowLeft',0,5),4);
+ assert.equal(ledgerTabTarget('ArrowRight',4,5),0);
+ assert.equal(ledgerTabTarget('Home',3,5),0);
+ assert.equal(ledgerTabTarget('End',0,5),4);
+ assert.equal(ledgerTabTarget('Enter',0,5),null);
+ assert.equal(ledgerTabTarget('Tab',0,5),null);
+});

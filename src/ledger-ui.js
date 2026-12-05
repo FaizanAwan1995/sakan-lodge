@@ -11,3 +11,12 @@ export function reportView(search='') {
   const view=new URLSearchParams(search).get('view');
   return view==='admins'||view==='transactions'?view:'property';
 }
+
+export function ledgerTabTarget(key, index, amount) {
+  if (amount <= 0) return null;
+  if (key === 'Home') return 0;
+  if (key === 'End') return amount-1;
+  if (key === 'ArrowLeft') return (index+amount-1)%amount;
+  if (key === 'ArrowRight') return (index+1)%amount;
+  return null;
+}

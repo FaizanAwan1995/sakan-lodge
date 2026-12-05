@@ -18,6 +18,7 @@ import { householdRows, tenantMatches, tenantReference, roomAtCapacity } from '.
 import ReservationActivity from './features/reservations/ReservationActivity.jsx';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import ErrorBoundary from './components/ErrorBoundary.jsx';
+import LedgerTabs from './components/LedgerTabs.jsx';
 import { errorMessage } from './error-handling.js';
 import FinancialReports from './features/reports/FinancialReports.jsx';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -962,9 +963,11 @@ function Reports(props) {
   const location=useLocation();const navigate=useNavigate();
   const view=reportView(location.search);
   const choices=[['property','Property reports','/reports'],['admins','Admin collections','/reports?view=admins'],['transactions','Transactions','/reports?view=transactions']];
-  return <section><h1>Reports</h1><div className="seg ledger-switcher" aria-label="Report view">
-    {choices.map(([key,label,path])=><button type="button" key={key} className={view===key?'on':''} aria-pressed={view===key} onClick={()=>navigate(path)}>{label}</button>)}
-  </div>{view==='transactions'?<AccountTransactions {...props}/>:<FinancialReports db={props.db} today={props.today} view={view}/>}</section>;
+  return <section><h1>Reports</h1>
+    <LedgerTabs label="Report view" tabs={choices} selected={view} onSelect={key=>navigate(choices.find(([candidate])=>candidate===key)[2])}>
+      {view==='transactions'?<AccountTransactions {...props}/>:<FinancialReports db={props.db} today={props.today} view={view}/>}
+    </LedgerTabs>
+  </section>;
 }
 
 /* ---------------- Activity ---------------- */
