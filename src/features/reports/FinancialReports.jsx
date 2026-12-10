@@ -1,107 +1,189 @@
-import { useState } from 'react';
+import { useMemo } from 'react';
 import * as L from '../../ledger.js';
-import { fmt, nice } from '../../lib/formatters.js';
-import { csvRows } from './finance-utils.js';
 import { createLedgerReport, reportTransactionRows, reportForecastRows } from './report-model.js';
 import { reconcileReport } from './report-reconciliation.js';
-import AdminCollections from './AdminCollections.jsx';
-import TenantStatements from './TenantStatements.jsx';
+import { reportDate, reportMoney, reportSummary, propertyComparison } from './report-display.js';
+import { downloadReport, ReportNumbers, ReportTable } from './ReportPresentation.jsx';
 
-function download(rows, filename) {
-  const url = URL.createObjectURL(new Blob([csvRows(rows)], { type: 'text/csv;charset=utf-8' }));
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+const periodTypes = [
+  ['month', 'Calendar month'], ['fy', 'Financial year'],
+  ['lastFortnight', 'Previous rent cycle'], ['upcomingFortnight', 'Upcoming fortnight'],
+  ['custom', 'Custom dates'],
+];
+const monthAu = new Intl.DateTimeFormat('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const cycleMode = mode => ['lastFortnight', 'upcomingFortnight'].includes(mode);
+
+function PeriodControls({ today, period, onChange }) {
+  const field = name => e => onChange(name, name === 'fy' ? Number(e.target.value) : e.target.value);
+  const fy = L.fyEndYear(today), firstFY = L.fyEndYear(L.LEDGER_START);
+  const years = Array.from({ length: Math.max(1, fy - firstFY + 1) }, (_, i) => fy - i);
+  const months = [];
+  for (let cursor = today.slice(0, 7); cursor >= L.LEDGER_START.slice(0, 7);) {
+    months.push(cursor);
+    const [year, month] = cursor.split('-').map(Number);
+    cursor = new Date(Date.UTC(year, month - 2, 1)).toISOString().slice(0, 7);
+  }
+  return <div className="report-filter-grid">
+    <label>Period<select value={period.mode} onChange={field('mode')}>
+      {periodTypes.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+    </select></label>
+    {period.mode === 'fy' && <label>Financial year<select value={period.fy} onChange={field('fy')}>
+      {years.map(y => <option key={y} value={y}>{L.fyRange(y).label}</option>)}
+    </select></label>}
+    {period.mode === 'month' && <label>Month<select value={period.month} onChange={field('month')}>
+      {months.map(m => <option key={m} value={m}>{monthAu.format(new Date(m + '-01T00:00:00Z'))}</option>)}
+    </select></label>}
+    {period.mode === 'custom' && <>
+      <label>From<input type="date" min={L.LEDGER_START} value={period.start} onChange={field('start')} /></label>
+      <label>To<input type="date" min={period.start || L.LEDGER_START} value={period.end} onChange={field('end')} /></label>
+    </>}
+  </div>;
 }
 
-export default function FinancialReports({ db, today, view='property' }) {
-  const [mode, setMode] = useState('upcomingFortnight');
-  const [fy, setFy] = useState(L.fyEndYear(today));
-  const [month, setMonth] = useState(today.slice(0, 7));
-  const [start, setStart] = useState(L.thisFortnightRange(today).start);
-  const [end, setEnd] = useState(today);
-  const years = Array.from({ length: Math.max(1, L.fyEndYear(today) - 2026) }, (_, i) => L.fyEndYear(today) - i);
-  const months = [];
-  for (let cursor = today.slice(0, 7); cursor >= '2026-07';) {
-    months.push(cursor);
-    const [year, number] = cursor.split('-').map(Number);
-    cursor = new Date(Date.UTC(year, number - 2, 1)).toISOString().slice(0, 7);
-  }
-  let report, reconciliation, error;
-  try { report = createLedgerReport(db, { asOf: today, mode, fy, month, start, end }); reconciliation = reconcileReport(db,report); }
-  catch (problem) { error = problem.message; }
-  if(view==='admins') return <AdminCollections db={db} today={today} download={download}/>;
-  return <>
-    <div className="report-controls">
-      <label>Reporting period<select value={mode} onChange={e=>setMode(e.target.value)}>
-        {[['fy','Financial year'],['month','Monthly'],['lastFortnight','Previous rent cycle'],['upcomingFortnight','Upcoming fortnight'],['custom','Date range']].map(([value,label])=><option key={value} value={value}>{label}</option>)}
-      </select></label>
-      {mode === 'fy' && <label>Financial year<select value={fy} onChange={(e) => setFy(Number(e.target.value))}>{years.map((y) => <option key={y} value={y}>{L.fyRange(y).label}</option>)}</select></label>}
-      {mode === 'month' && <label>Month<select value={month} onChange={(e) => setMonth(e.target.value)}>{months.map((m) => <option key={m} value={m}>{new Date(m + '-01T00:00:00').toLocaleDateString('en-AU',{month:'long',year:'numeric'})}</option>)}</select></label>}
-      {mode === 'custom' && <div className="custom-range"><label>From<input type="date" min={L.LEDGER_START} value={start} onChange={(e) => setStart(e.target.value)} /></label><label>To<input type="date" min={L.LEDGER_START} value={end} onChange={(e) => setEnd(e.target.value)} /></label></div>}
-    </div>
-    {error && <p role="alert" className="err">{error}</p>}
-    {report && <>
-      <p>{nice(report.start)} – {nice(report.end)} · Recorded activity through {nice(report.closingDate)}.</p>
-      {(report.quality.importedBalances > 0 || report.quality.noRecordedExpenses || report.quality.legacyPaidBonds > 0) && <p role="status" className="card">Historical receipts, costs or bonds need reconciliation. These figures use the current records and agreed rent schedule; review the reconciliation notes before relying on full-period totals.</p>}
-      {['upcomingFortnight','lastFortnight'].includes(mode) && <p className="muted">Each property follows its own rent cycle; its dates are shown below. Previous cycle means the 14 days before its next due date.</p>}
-      <div className="hero">
-        <small>{mode === 'upcomingFortnight' ? 'Forecast operating result' : 'Operating result · rent due basis'}</small>
-        <b>{fmt(mode === 'upcomingFortnight' ? report.totals.forecastNet : report.totals.operatingNet)}</b>
-        <small>Rent received {fmt(report.totals.rentReceived)} · rent earned {fmt(report.totals.earnedRent)} · operating costs {fmt(report.totals.operatingCost)}</small>
-      </div>
-      <section className="card">
-        <h2>Earned rent and recorded receipts</h2>
-        <p className="muted">Earned rent follows agreed charges falling due. Receipts include only recorded rent payments. Operating costs include landlord rent falling due; budget estimates and bonds are excluded.</p>
-        <div style={{overflowX:'auto'}}><table><thead><tr><th>Property</th><th>Period</th><th>Rent earned</th><th>Other charges</th><th>Rent received</th><th>Operating costs</th><th>Operating result</th></tr></thead><tbody>
-          {report.rows.map((r) => <tr key={r.property.id}><td>{r.property.name}</td><td>{nice(r.range.start)} – {nice(r.range.end)}</td><td>{fmt(r.earnedRent)}</td><td>{fmt(r.otherEarned)}</td><td>{fmt(r.rentReceived)}</td><td>{fmt(r.operatingCost)}</td><td className={r.operatingNet < 0 ? 'err' : 'ok'}>{fmt(r.operatingNet)}</td></tr>)}
-          {report.overhead !== 0 && <tr><td>Whole business overhead</td><td colSpan={4}>Included once in the business total</td><td>{fmt(report.overhead)}</td><td>{fmt(-report.overhead)}</td></tr>}
-          <tr><th>Total</th><td></td><th>{fmt(report.totals.earnedRent)}</th><th>{fmt(report.totals.otherEarned)}</th><th>{fmt(report.totals.rentReceived)}</th><th>{fmt(report.totals.operatingCost)}</th><th>{fmt(report.totals.operatingNet)}</th></tr>
-        </tbody></table></div>
-        <p>Recorded costs {fmt(report.totals.recordedCost)} · receipts less recorded costs {fmt(report.totals.receiptsLessCosts)}.</p>
-        <p className="muted">Recorded costs may have been paid personally. This figure does not represent a bank balance.</p>
-      </section>
-      <section className="card">
-        <h2>Balances at {nice(report.closingDate)}</h2>
-        <p>Resident arrears {fmt(report.totals.arrears)} · resident credits {fmt(report.totals.credit)} · bond balance from recorded transactions {fmt(report.totals.bondHeld)}.</p>
-        <p>Bond activity in the selected periods: received {fmt(report.bondActivity.received)}, refunded {fmt(report.bondActivity.refunded)}, retained {fmt(report.bondActivity.retained)}, deducted from bond for rent / charges {fmt(report.bondActivity.appliedToRent)}. These deductions reduce arrears and bond held; they are not new cash receipts. Only paid refunds are included in the refunded total.</p>
-        <p>Currently unreimbursed personal spending, through {nice(today)}: {fmt(report.unreimbursed)}.</p>
-      </section>
-      <section className="card">
-        <h2>Forecast for the selected periods</h2>
-        <p className="muted">Forecasts use the same rent due dates and agreed rates as the operating report, including known stay dates and part-period agreements. Utilities provision is the larger of the period budget and known bills. Forecasts are separate from payments received.</p>
-        <div style={{overflowX:'auto'}}><table><thead><tr><th>Property</th><th>Scheduled rent</th><th>Other charges</th><th>Landlord</th><th>Utilities provision</th><th>Other known costs</th><th>Forecast result</th></tr></thead><tbody>
-          {report.rows.map((r) => <tr key={r.property.id}><td>{r.property.name}</td><td>{fmt(r.forecastRent)}</td><td>{fmt(r.forecastOtherEarned)}</td><td>{fmt(r.landlord)}</td><td>{fmt(r.forecastUtilities)}</td><td>{fmt(r.otherForecastCosts)}</td><td>{fmt(r.forecastNet)}</td></tr>)}
-          {report.forecastOverhead !== 0 && <tr><td>Whole business overhead</td><td colSpan={4}></td><td>{fmt(report.forecastOverhead)}</td><td>{fmt(-report.forecastOverhead)}</td></tr>}
-          <tr><th>Total</th><th>{fmt(report.totals.forecastRent)}</th><th>{fmt(report.totals.forecastOtherEarned)}</th><th>{fmt(report.totals.landlord)}</th><th>{fmt(report.totals.forecastUtilities)}</th><th>{fmt(L.money(report.totals.otherForecastCosts + report.forecastOverhead))}</th><th>{fmt(report.totals.forecastNet)}</th></tr>
-        </tbody></table></div>
-      </section>
-      {reconciliation&&<section className="card" aria-label="Recorded report checks"><h2>Recorded transaction checks</h2>
-        <p className={reconciliation.allMatch?'ok':'err'}>{reconciliation.allMatch?'Recorded totals reconcile with source transactions and tenant statements.':'A discrepancy needs review before relying on these figures.'}</p>
-        <div style={{overflowX:'auto'}}><table><thead><tr><th>Check</th><th>Source records</th><th>Report</th><th>Difference</th></tr></thead><tbody>{reconciliation.checks.map(c=><tr key={c.label}><th scope="row">{c.label}</th><td>{fmt(c.source)}</td><td>{fmt(c.reported)}</td><td className={c.difference?'err':''}>{fmt(c.difference)}</td></tr>)}</tbody></table></div>
-        <p>Tenant statement balance differences: {reconciliation.statementMismatches}.</p>
-        {report.start>report.closingDate ? <p>No bond movements yet in the selected future period. Bond held at {nice(report.closingDate)}: {fmt(reconciliation.bond.closing)}.</p> : <p>Bond movement across {nice(report.start)} – {nice(report.closingDate)}: opening {fmt(reconciliation.bond.opening)} + received {fmt(reconciliation.bond.received)} − refunded {fmt(reconciliation.bond.refunded)} − rent allocations {fmt(reconciliation.bond.applied)} − other deductions {fmt(reconciliation.bond.retained)} = closing {fmt(reconciliation.bond.closing)}.</p>}
-        <p className="muted">These checks validate the recorded data. Missing historical receipts and expenses still need reconciliation with source records.</p>
-      </section>}
-      <section className="card" aria-label="Report reconciliation notes">
-        <h2>Reconciliation</h2>
-        {report.quality.importedBalances > 0 && <p>{report.quality.importedBalances} resident(s) have imported paid-through balances in this period. Earlier cash receipts cannot be reconstructed from those balances; reconcile historical payments before treating received totals as complete.</p>}
-        {report.quality.noRecordedExpenses && <p>No expense receipts are recorded through this date. Scheduled landlord costs are still shown as obligations; other historical costs need reconciliation.</p>}
-        {report.quality.missingBondReceipts > 0 && <p>{report.quality.missingBondReceipts} resident(s) have an expected bond amount without a recorded bond receipt. Expected amounts are not counted as money held.</p>}
-        {report.quality.legacyPaidBonds > 0 && <p>{report.quality.legacyPaidBonds} legacy resident record(s) mark bonds as paid, totalling {fmt(report.quality.legacyPaidBondAmount)}, without matching receipt history. Preserve those declarations and reconcile the opening bond liability; do not treat the transaction balance above as a complete bond total.</p>}
-        {report.quality.unmatchedLandlordCosts > 0 && <p role="alert">{report.quality.unmatchedLandlordCosts} landlord cost entry/entries do not match a scheduled due date. Review their allocation before relying on the operating result; unmatched costs have been retained.</p>}
-        {(report.quality.unknownPropertyEntries > 0 || report.quality.bondIssues > 0) && <p role="alert" className="err">Some transactions need review before relying on these totals: {report.quality.unknownPropertyEntries} unknown property reference(s), {report.quality.bondIssues} bond balance discrepancy/discrepancies.</p>}
-        <p className="muted">Opening balances and resident credits are reported separately from new income. Arrears are calculated resident by resident; one resident’s credit does not clear another’s debt.</p>
-      </section>
-      <div className="screen-actions">
-        <button className="primary" onClick={() => download(reportTransactionRows(report),`sakan-activity-${report.start}-${report.end}.csv`)}>Export recorded activity and rent due (CSV)</button>
-        <button onClick={() => download(reportForecastRows(report),`sakan-forecast-${report.start}-${report.end}.csv`)}>Export forecast separately (CSV)</button>
-      </div>
+function ReportChecks({ report, reconciliation }) {
+  const q = report.quality;
+  const notes = [
+    q.importedBalances > 0 && `${q.importedBalances} resident record(s) have an imported paid-through date. Earlier receipts cannot be reconstructed from it.`,
+    q.noRecordedExpenses && 'No expenses are recorded through this date. Landlord rent obligations still appear; other historical costs may be missing.',
+    q.missingBondReceipts > 0 && `${q.missingBondReceipts} expected bond(s) have no recorded receipt. Expected amounts are not counted as money held.`,
+    q.legacyPaidBonds > 0 && `${q.legacyPaidBonds} legacy resident record(s) declare ${reportMoney(q.legacyPaidBondAmount)} in paid bonds without matching receipt history. Reconcile the opening bond liability before treating the recorded figure as a complete bond total.`,
+    q.unmatchedLandlordCosts > 0 && `${q.unmatchedLandlordCosts} landlord cost entry/entries do not match a scheduled due date. These entries are kept; check their allocation.`,
+    q.unknownPropertyEntries > 0 && `${q.unknownPropertyEntries} transaction(s) have an unknown property reference.`,
+    q.bondIssues > 0 && `${q.bondIssues} resident account(s) have bond balance discrepancies.`,
+  ].filter(Boolean);
+  const discrepancy = reconciliation?.allMatch === false || q.unknownPropertyEntries > 0 || q.bondIssues > 0;
+  if (!reconciliation && !notes.length) return null;
+  const summary = discrepancy ? 'Data discrepancy needs review' : notes.length ? 'Some records need reconciliation' : 'Recorded totals reconcile';
+  return <details className={`card report-details ${discrepancy ? 'report-alert' : notes.length ? 'report-note' : ''}`} open={discrepancy || undefined}>
+    <summary>{summary}</summary>
+    {notes.length > 0 && <ul>{notes.map(note => <li key={note}>{note}</li>)}</ul>}
+    {reconciliation && <>
+      <p>{reconciliation.allMatch
+        ? 'Recorded totals match source transactions and tenant statements. This does not confirm that historical records are complete.'
+        : 'Check the differences below before relying on these figures.'}</p>
+      <ReportTable title="Recorded transaction checks" columns={['Check','Source records','Report','Difference']}
+        rows={reconciliation.checks.map(c => [c.label,c.label,reportMoney(c.source),reportMoney(c.reported),reportMoney(c.difference)])} />
+      <p>Tenant statement balance differences: {reconciliation.statementMismatches}.</p>
+      {report.start > report.closingDate
+        ? <p>No bond movements in this future period. Recorded bond held at {reportDate(report.closingDate)}: {reportMoney(reconciliation.bond.closing)}.</p>
+        : <p>Bond movement, {reportDate(report.start)} to {reportDate(report.closingDate)}: {reportMoney(reconciliation.bond.opening)} opening + {reportMoney(reconciliation.bond.received)} received − {reportMoney(reconciliation.bond.refunded)} refunded − {reportMoney(reconciliation.bond.applied)} applied to rent − {reportMoney(reconciliation.bond.retained)} retained = {reportMoney(reconciliation.bond.closing)} closing.</p>}
     </>}
-    <TenantStatements db={db} today={today} />
+  </details>;
+}
+
+function ComparisonBar({ label, amount, max, isCost = false }) {
+  return <div><div className="report-comparison-number"><span>{label}</span><strong>{reportMoney(amount)}</strong></div>
+    <span className="report-track" aria-hidden="true">
+      {amount > 0 && <span className={isCost ? 'report-bar cost' : 'report-bar'} style={{ width: amount / max * 100 + '%' }} />}
+    </span>
+  </div>;
+}
+
+function PropertyBreakdown({ report, forecast }) {
+  const rows = report.rows.map(row => ({row, ...propertyComparison(row, forecast)}));
+  const comparable = rows.filter(({row}) => forecast || row.range.start <= report.closingDate);
+  const max = Math.max(1, ...comparable.flatMap(({income,cost}) => [income,cost]));
+  return <section aria-label="Property breakdown" className="report-breakdown">
+    <h3>By property</h3>
+    {cycleMode(report.mode) && <p className="muted">Each house has its own rent cycle. Dates appear on each card.{report.mode === 'lastFortnight' && ' The previous cycle is the 14 days before its next due date.'}</p>}
+    {comparable.length > 0 && <p className="muted">Bars use the same scale across properties and show positive amounts. Income due includes rent and other charges, not bank deposits.</p>}
+    {rows.length === 0 && <p className="card">No properties to show.</p>}
+    <div className="report-property-grid">
+      {rows.map(({row:r,income,cost,result}) => <article className="card report-property" key={r.property.id}>
+        <header><h4>{r.property.name}</h4><p className="muted">{reportDate(r.range.start)} to {reportDate(r.range.end)}</p></header>
+        {!forecast && r.range.start > report.closingDate ? <p>No actual activity in this future rent cycle.</p> : <>
+          <div className="report-comparison">
+            <ComparisonBar label={forecast ? 'Scheduled income' : 'Income due'} amount={income} max={max} />
+            <ComparisonBar label={forecast ? 'Estimated operating costs' : 'Operating costs'} amount={cost} max={max} isCost />
+          </div>
+          <p className="report-house-result"><span>{forecast ? 'Projected result' : 'Operating result'}</span>
+            <strong className={result < 0 ? 'report-negative' : undefined}>{reportMoney(result)}</strong></p>
+          {!forecast && <p className="muted">Rent received: <strong>{reportMoney(r.rentReceived)}</strong></p>}
+          <details className="report-details-inner">
+            <summary>{forecast ? 'Rent and cost breakdown' : 'Rent and other charges'}</summary>
+            <ReportNumbers compact items={forecast ? [
+              ['Scheduled rent', r.forecastRent], ['Other scheduled charges', r.forecastOtherEarned],
+              ['Landlord rent', r.landlord], ['Utilities provision', r.forecastUtilities], ['Other known costs', r.otherForecastCosts],
+            ] : [['Rent earned', r.earnedRent], ['Other charges', r.otherEarned]]} />
+          </details>
+        </>}
+      </article>)}
+    </div>
+    {(forecast ? report.forecastOverhead : report.overhead) !== 0 && <p className="muted">Whole-business overhead of {reportMoney(forecast ? report.forecastOverhead : report.overhead)} is included once in the portfolio total, not split across these cards.</p>}
+  </section>;
+}
+
+function BalanceDetails({ report, today }) {
+  const { bondActivity: b, totals: t } = report;
+  return <>
+    <section className="card report-panel" aria-label="Closing balances">
+      <h3>Balances as at {reportDate(report.closingDate)}</h3>
+      <ReportNumbers compact items={[
+        ['Tenant arrears', t.arrears], ['Tenant credits', t.credit], ['Recorded bonds held', t.bondHeld],
+      ]} />
+      <p className="muted">One tenant’s credit does not clear another tenant’s arrears. Opening balances are not new income.</p>
+      <details className="report-details-inner">
+        <summary>Bond movements and unreimbursed spending</summary>
+        <p>For this period: {reportMoney(b.received)} received, {reportMoney(b.refunded)} refunded, {reportMoney(b.retained)} retained and {reportMoney(b.appliedToRent)} applied to rent or charges.</p>
+        <p>Bonds applied to rent reduce arrears and bonds held; they’re not new receipts. Refunds include only payments that were made.</p>
+        <p>Unreimbursed personal spending through {reportDate(today)}: <strong>{reportMoney(report.unreimbursed)}</strong>.</p>
+      </details>
+    </section>
   </>;
+}
+
+export default function FinancialReports({ db, today, view, period, onPeriodChange }) {
+  const forecast = view === 'forecast';
+  const { report, reconciliation, error } = useMemo(() => {
+    try {
+      const report = createLedgerReport(db, { ...period, asOf: today });
+      return { report, reconciliation: forecast ? null : reconcileReport(db, report) };
+    } catch (problem) {
+      return { error: problem.message };
+    }
+  }, [db, today, period, forecast]);
+  const future = report && report.start > report.closingDate;
+
+  return <div className="report-stack">
+    <section className="card report-panel" aria-label="Report selection">
+      <div className="report-view-heading">
+        <div><h2>{forecast ? 'Rent and cost forecast' : 'Property finances'}</h2>
+          <p className="muted">{forecast ? 'Projected rent and costs. This is not money received.' : 'Check recorded rent, operating costs and tenant balances.'}</p></div>
+        {report && <button type="button" className="small report-export" onClick={() => forecast
+          ? downloadReport(reportForecastRows(report), `sakan-forecast-${report.start}-${report.end}.csv`)
+          : downloadReport(reportTransactionRows(report), `sakan-activity-${report.start}-${report.end}.csv`)}>
+          {forecast ? 'Export forecast (CSV)' : 'Export recorded activity (CSV)'}</button>}
+      </div>
+      <PeriodControls today={today} period={period} onChange={onPeriodChange} />
+      {error && <p role="alert" className="report-message report-alert">{error}</p>}
+      {report && <p className="report-period-caption">
+        {reportDate(report.start)} to {reportDate(report.end)}
+        {!forecast && !future && report.closingDate !== report.end && <> · Recorded through {reportDate(report.closingDate)}</>}
+      </p>}
+    </section>
+    {report && <>
+      {!forecast && future
+        ? <p role="status" className="card report-note">This period starts after {reportDate(report.closingDate)}. Choose an earlier period for recorded activity or open Forecast for expected rent and costs.</p>
+        : <section className="report-overview" aria-label={forecast ? 'Forecast at a glance' : 'Portfolio at a glance'}>
+          <ReportNumbers items={reportSummary(report, view)} />
+        </section>}
+      <ReportChecks report={report} reconciliation={reconciliation} />
+      <PropertyBreakdown report={report} forecast={forecast} />
+      {!forecast && <>
+        <BalanceDetails report={report} today={today} />
+        {!future && <details className="card report-details">
+          <summary>How the operating result is calculated</summary>
+          <p>Other charges: <strong>{reportMoney(report.totals.otherEarned)}</strong>. Operating costs include landlord rent that has fallen due, even when not yet paid. Bond movements and budget estimates are excluded.</p>
+          <p>Recorded costs: <strong>{reportMoney(report.totals.recordedCost)}</strong>. Recorded rent less recorded costs: <strong>{reportMoney(report.totals.receiptsLessCosts)}</strong>. Costs may have been paid personally; this figure is not a bank balance.</p>
+        </details>}
+      </>}
+      {forecast && <details className="card report-details"><summary>What the forecast includes</summary>
+        <p>Projections are based on agreed rates and scheduled rent dates, including known stay dates or part-period agreements. The utilities provision uses whichever is higher: the period budget or known bills.</p>
+        <ReportNumbers compact items={[
+          ['Landlord rent', report.totals.landlord], ['Utilities provision', report.totals.forecastUtilities],
+          ['Other known costs incl. overhead', L.money(report.totals.otherForecastCosts + report.forecastOverhead)],
+        ]} />
+      </details>}
+    </>}
+  </div>;
 }

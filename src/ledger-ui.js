@@ -7,9 +7,17 @@ export const LEDGER_NAV=Object.freeze([
 export function ledgerNavPath(tab) {
   return tab==='today'?'/home':tab==='rent'?'/reports?view=transactions':`/${tab}`;
 }
+export const REPORT_VIEWS=Object.freeze([
+  ['property','Property finances','/reports'],
+  ['forecast','Forecast','/reports?view=forecast'],
+  ['admins','Admin collections','/reports?view=admins'],
+  ['transactions','Transactions','/reports?view=transactions'],
+  ['statements','Tenant statements','/reports?view=statements'],
+].map(Object.freeze));
+
 export function reportView(search='') {
   const view=new URLSearchParams(search).get('view');
-  return view==='admins'||view==='transactions'?view:'property';
+  return REPORT_VIEWS.some(([key])=>key===view) ? view : 'property';
 }
 
 export function ledgerTabTarget(key, index, amount) {
