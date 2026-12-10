@@ -1,7 +1,7 @@
 import EnquiryInbox from './features/enquiries/EnquiryInbox.jsx';
 import {bedReference,bedChoices} from './bed-assignments.js';
 import {startSessionResume} from './session-resume.js';
-import {LEDGER_NAV, ledgerNavPath, reportView} from './ledger-ui.js';
+import {LEDGER_NAV, REPORT_VIEWS, ledgerNavPath, reportView} from './ledger-ui.js';
 import {readLedgerVisit,saveLedgerVisit,LEDGER_ROUTES} from './ledger-routing.js';
 import WebsitePhotos from './features/website/WebsitePhotos.jsx';
 import IncomingAlerts from './features/notifications/IncomingAlerts.jsx';
@@ -21,6 +21,10 @@ import ErrorBoundary from './components/ErrorBoundary.jsx';
 import LedgerTabs from './components/LedgerTabs.jsx';
 import { errorMessage } from './error-handling.js';
 import FinancialReports from './features/reports/FinancialReports.jsx';
+import AdminCollections from './features/reports/AdminCollections.jsx';
+import TenantStatements from './features/reports/TenantStatements.jsx';
+import { defaultReportPeriod } from './features/reports/report-display.js';
+import './features/reports/reports.css';
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { supabase, useStore, save, deleteRow, signOut, isLocalMode, postElectricityBill, getLocalActor, setLocalActor, restoreLocalBackup, updateTenantDetails } from './store.js';
 import * as L from './ledger.js';
@@ -960,13 +964,29 @@ function ElecBill({ db, d, today, done }) {
 
 /* ---------------- Reports ---------------- */
 function Reports(props) {
-  const location=useLocation();const navigate=useNavigate();
-  const view=reportView(location.search);
-  const choices=[['property','Property reports','/reports'],['admins','Admin collections','/reports?view=admins'],['transactions','Transactions','/reports?view=transactions']];
-  return <section><h1>Reports</h1>
-    <LedgerTabs label="Report view" tabs={choices} selected={view} onSelect={key=>navigate(choices.find(([candidate])=>candidate===key)[2])}>
-      {view==='transactions'?<AccountTransactions {...props}/>:<FinancialReports db={props.db} today={props.today} view={view}/>}
-    </LedgerTabs>
+  const {db,today}=props;
+  const {search}=useLocation();
+  const navigate=useNavigate();
+  const view=reportView(search);
+  const [periods,setPeriods]=useState(()=>({
+    property:defaultReportPeriod(today,'property'),
+    forecast:defaultReportPeriod(today,'forecast'),
+  }));
+  const setPeriod=(field,value)=>setPeriods(previous=>({
+    ...previous,[view]:{...previous[view],[field]:value},
+  }));
+  let panel;
+  if(view==='transactions') panel=<AccountTransactions {...props}/>;
+  else if(view==='statements') panel=<TenantStatements db={db} today={today}/>;
+  else if(view==='admins') panel=<AdminCollections db={db} today={today}/>;
+  else panel=<FinancialReports db={db} today={today} view={view} period={periods[view]} onPeriodChange={setPeriod}/>;
+
+  return <section className="ledger-reports">
+    <header className="screen-heading"><h1>Reports</h1>
+      <p className="muted">Review your properties, track payments and download tenant statements.</p>
+    </header>
+    <LedgerTabs label="Report view" tabs={REPORT_VIEWS} selected={view}
+      onSelect={key=>navigate(REPORT_VIEWS.find(([candidate])=>candidate===key)[2])}>{panel}</LedgerTabs>
   </section>;
 }
 
