@@ -4,6 +4,27 @@
  // One SDK load per page, and one request per category per suburb per visit.
  // Session-only results are never persisted or shared between visitors.
  let sdkPromise,boundariesPromise;
+ const cbd={lat:-34.9285,lng:138.6007},cbdLabel='Adelaide CBD',cbdView='CBD route';
+ function cbdDirectionsUrl(origin,suburb){
+  const from=Number.isFinite(origin?.lat)&&Number.isFinite(origin?.lng)
+   ? `${origin.lat},${origin.lng}` : `${suburb}, South Australia, Australia`;
+  return 'https://www.google.com/maps/dir/?'+new URLSearchParams({
+   api:'1',origin:from,destination:`${cbd.lat},${cbd.lng}`,travelmode:'driving',
+  });
+ }
+ async function loadCbdRoute(api,origin){
+  const {Route}=await api.importLibrary('routes');
+  const response=await Route.computeRoutes({origin,destination:cbd,travelMode:'DRIVING',fields:['path','distanceMeters','durationMillis','warnings']});
+  const route=response.routes?.[0];
+  if(!Array.isArray(route?.path)||route.path.length<2)throw new Error('no-route');
+  return route;
+ }
+ function routeSummary(route){
+  const details=[];
+  if(Number.isFinite(route.distanceMeters)&&route.distanceMeters>0)details.push(`${(route.distanceMeters/1000).toFixed(1)} km`);
+  if(Number.isFinite(route.durationMillis)&&route.durationMillis>0)details.push(`approximately ${Math.max(1,Math.round(route.durationMillis/60000))} min`);
+  return details.length?`Driving to ${cbdLabel}: ${details.join(' · ')}.`:`Driving route to ${cbdLabel} shown on the map.`;
+ }
  function loadBoundaries(){if(!boundariesPromise)boundariesPromise=deadline(root.fetch('/suburb-boundaries.geojson')).then(response=>{if(!response.ok)throw new Error('boundary');return response.json();}).catch(error=>{boundariesPromise=null;throw error;});return boundariesPromise;}
  function suburbBoundary(collection,name){return collection?.features?.find(feature=>feature.properties?.suburb===name.toUpperCase()&&feature.geometry?.type==='Polygon') || null;}
  function deadline(promise,ms=18000){let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=root.setTimeout(()=>reject(new Error('timeout')),ms);})]).finally(()=>root.clearTimeout(timer));}
@@ -27,12 +48,12 @@
   let sequence=0;const pending=new Map();
   async function request(view){
    if(!pending.has(view)){
-    const task=Promise.resolve().then(()=>view==='CBD route'?adapter.route():adapter.nearby(view));pending.set(view,task);
+    const task=Promise.resolve().then(()=>view===cbdView?adapter.route():adapter.nearby(view));pending.set(view,task);
     task.catch(()=>{if(pending.get(view)===task)pending.delete(view);});
    }return pending.get(view);
   }
   return {async select(view){
-   if(view!=='Overview'&&view!=='CBD route'&&!types[view])return;
+   if(view!=='Overview'&&view!==cbdView&&!types[view])return;
    const current=++sequence;adapter.loading(view);
    try{await adapter.load();if(current!==sequence)return;
     const data=view==='Overview'?null:await request(view);
@@ -55,6 +76,18 @@
    toolsPanel?.addEventListener('keydown',event=>{if(event.key==='Escape'){setToolsOpen(false);toolsToggle.focus();}});
    let origin;
    let api,map,info,initializing,boundaryPoints=[],overlays=[],lastView='Overview',failed=false;
+   // Keep a plain Maps link independent of the preview API and its credentials.
+   const directionsLink=text('a','Open CBD directions in Google Maps');
+   const directionsHint=text('span','');
+   const directions=text('p','');directions.className='suburb-map-directions';directions.hidden=true;
+   directionsLink.target='_blank';directionsLink.rel='noopener noreferrer';
+   directions.append(directionsLink,directionsHint);results.before(directions);
+   function setDirections(view){
+    directions.hidden=view!==cbdView;
+    if(directions.hidden)return;
+    directionsLink.href=cbdDirectionsUrl(origin,name);
+    directionsHint.textContent=origin?'':` (from ${name})`;
+   }
    function setStatus(value){status.textContent=value;}
    function clear(){info?.close();for(const overlay of overlays)overlay.setMap(null);overlays=[];results.replaceChildren();}
    function boundsFor(points){const bounds=new api.LatLngBounds();bounds.extend(origin);for(const point of points)bounds.extend(point);map.fitBounds(bounds,36);}
@@ -91,18 +124,19 @@
     })().catch(error=>{map=null;initializing=null;throw error;});return initializing;
    }
    const controller=createViewController({load,
-    loading(view){lastView=view;failed=false;retry.hidden=true;panel.setAttribute('aria-busy','true');buttons.forEach(b=>b.toggleAttribute('data-map-pending',b.dataset.mapView===view));setStatus(view==='Overview'?`Loading ${name} satellite map…`:`Finding ${view==='CBD route'?'a driving route to Adelaide CBD':view.toLowerCase()+' near '+name}…`);},
+    loading(view){lastView=view;failed=false;retry.hidden=true;setDirections(view);panel.setAttribute('aria-busy','true');buttons.forEach(b=>b.toggleAttribute('data-map-pending',b.dataset.mapView===view));setStatus(view==='Overview'?`Loading ${name} satellite map…`:`Finding ${view===cbdView?'a driving route to Adelaide CBD':view.toLowerCase()+' near '+name}…`);},
     async nearby(view){const {Place,SearchNearbyRankPreference}=await api.importLibrary('places');const response=await deadline(Place.searchNearby({fields:['displayName','location','formattedAddress','attributions'],locationRestriction:{center:origin,radius:2500},includedTypes:types[view],rankPreference:SearchNearbyRankPreference.DISTANCE,maxResultCount:6}));return response.places || [];},
-    async route(){const {Route}=await api.importLibrary('routes');const response=await deadline(Route.computeRoutes({origin,destination:{lat:-34.9285,lng:138.6007},travelMode:'DRIVING',fields:['path','distanceMeters','durationMillis','warnings']}));if(!response.routes?.length)throw new Error('no-route');return response.routes[0];},
+    async route(){if(lastView===cbdView)setDirections(cbdView);return deadline(loadCbdRoute(api,origin));},
     paint(view,data){
      clear();panel.removeAttribute('aria-busy');buttons.forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.mapView===view));b.removeAttribute('data-map-pending');});
 
      if(view==='Overview'){if(boundaryPoints.length)boundsFor(boundaryPoints,14);else{map.setCenter(center);map.setZoom(14);}setStatus(`Explore ${name} in satellite view.`);return;}
-     if(view==='CBD route'){
-      for(const line of data.createPolylines({polylineOptions:{strokeColor:'#2769c9',strokeOpacity:1,strokeWeight:5}})){line.setMap(map);overlays.push(line);}
-      boundsFor(data.path || []);dot({lat:-34.9285,lng:138.6007},'Adelaide CBD','#2769c9',10);
-      const km=(data.distanceMeters/1000).toFixed(1),minutes=Math.round(data.durationMillis/60000);
-      setStatus(`Driving to Adelaide CBD: ${km} km · approximately ${minutes} min.`);results.append(text('p','Indicative driving route from the marked house. Travel time varies; this is not a public transport timetable.'));
+     if(view===cbdView){
+      setDirections(view);
+      const path=data.path.map(point=>({lat:point.lat,lng:point.lng}));
+      overlays.push(new api.Polyline({map,path,strokeColor:'#2769c9',strokeOpacity:1,strokeWeight:5}));
+      boundsFor(path);dot(cbd,cbdLabel,'#2769c9',10);
+      setStatus(routeSummary(data));results.append(text('p','Indicative driving route from the marked house. Travel time varies.'));
       for(const warning of data.warnings || [])results.append(text('p',warning));return;
      }
      const places=data.filter(p=>p.location);setStatus(places.length?`${places.length} ${view.toLowerCase()} places near ${name}. Tap a place to locate it.`:`No ${view.toLowerCase()} places found within 2.5 km. Try another category.`);
@@ -112,17 +146,20 @@
       for(const attribution of place.attributions || []){const note=text('small',''),label=text('a',attribution.provider || '');if(/^https:\/\//.test(attribution.providerURI || '')){label.href=attribution.providerURI;label.target='_blank';label.rel='noopener noreferrer';}note.append(label);if(label.textContent)item.append(note);}list.append(item);
      }results.append(list);
     },
-    error(view){setToolsOpen(true);failed=true;panel.removeAttribute('aria-busy');buttons.forEach(b=>b.removeAttribute('data-map-pending'));retry.hidden=false;setStatus(map?`Couldn’t load ${view.toLowerCase()}. Your map is still available. Try again.`:'The map couldn’t load. Check your connection and try again.');}
+    error(view){setToolsOpen(true);failed=true;panel.removeAttribute('aria-busy');buttons.forEach(b=>b.removeAttribute('data-map-pending'));retry.hidden=false;
+     if(view===cbdView){clear();setDirections(view);buttons.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mapView===view)));
+      setStatus('The route preview is unavailable. You can still get directions in Google Maps.');return;}
+     setStatus(map?`Couldn’t load ${view.toLowerCase()}. Your map is still available. Try again.`:'The map couldn’t load. Check your connection and try again.');}
    });
    for(const button of buttons)button.addEventListener('click',()=>{void controller.select(button.dataset.mapView);});
    panel.querySelector('[data-map-property-focus]')?.addEventListener('click',()=>{void load().then(()=>{lastView='Property';map.moveCamera({center:origin,zoom:16});info.setContent(houseLabel());info.setPosition(origin);info.open({map,shouldFocus:false});}).catch(()=>controller.select('Overview'));});
    retry.addEventListener('click',()=>{void controller.select(lastView);});
-   doc.addEventListener('sakan-map-auth-error',()=>{setToolsOpen(true);failed=true;setStatus('The map is temporarily unavailable. Please try again later.');retry.hidden=false;});
+   doc.addEventListener('sakan-map-auth-error',()=>{setToolsOpen(true);failed=true;setStatus(lastView===cbdView?'The route preview is unavailable. You can still get directions in Google Maps.':'The map is temporarily unavailable. Please try again later.');retry.hidden=false;});
    if(root.IntersectionObserver){const observer=new root.IntersectionObserver(entries=>{for(const entry of entries){if(entry.isIntersecting){visible.add(panel);if(!initializing&&!failed)void controller.select('Overview');}else visible.delete(panel);}doc.body?.classList.toggle('suburb-map-in-view',visible.size>0);},{threshold:.05});observer.observe(panel);}else void controller.select('Overview');
    controllers.push(controller);
   }return controllers;
  }
- if(typeof module!=='undefined'&&module.exports)module.exports={initSuburbMaps,createViewController,suburbBoundary};
+ if(typeof module!=='undefined'&&module.exports)module.exports={initSuburbMaps,createViewController,suburbBoundary,cbdDirectionsUrl,loadCbdRoute,routeSummary};
  root.initSakanSuburbMaps=initSuburbMaps;
  if(root.document){if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',()=>initSuburbMaps(root.document),{once:true});else initSuburbMaps(root.document);}
 })(typeof window!=='undefined'?window:globalThis);
