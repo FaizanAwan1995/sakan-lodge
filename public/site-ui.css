@@ -112,6 +112,7 @@ body{overflow-wrap:break-word}
 .suburb-map .suburb-map-actions button[aria-pressed="true"]{background:#173d32;color:#fff}
 .suburb-map .suburb-map-actions button:last-child{grid-column:span 2}
 .suburb-map .suburb-map-status{font-size:.69rem;font-weight:500;padding:1px 14px 8px;color:#526458}
+.suburb-map-directions{margin:0;padding:0 14px 8px;color:#173d32;font-size:.8rem}.suburb-map-directions[hidden]{display:none}.suburb-map-directions a{display:inline-flex;align-items:center;min-height:44px;color:#174d3b;font-weight:700;text-underline-offset:3px}.suburb-map-directions a:focus-visible{outline:2px solid #174d3b;outline-offset:3px}
 .suburb-map .suburb-map-results ul{max-height:190px;margin-bottom:0;scrollbar-width:thin;scrollbar-color:#b9c8b3 transparent}
 .suburb-map .suburb-map-results li{padding:8px 0}.suburb-map .suburb-map-results button{font-size:.73rem!important;line-height:1.4}.suburb-map .suburb-map-results small{font-size:.63rem}
 .suburb-map-info{margin:0;padding:10px 14px;border-top:1px solid #edf0e9}.suburb-map-info summary{font-size:.65rem;color:#68756a;cursor:pointer;padding:4px 0;list-style-position:inside}
