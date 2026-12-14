@@ -19,11 +19,47 @@
   if(!Array.isArray(route?.path)||route.path.length<2)throw new Error('no-route');
   return route;
  }
+ // The secondary preview comes from this site, not from a second client-side maps API.
+ // Valhalla writes coordinates using encoded-polyline precision 6.
+ function decodePreview(encoded){
+  if(typeof encoded!=='string'||encoded.length>3000)throw new Error('preview-shape');
+  const points=[];let index=0,lat=0,lng=0;
+  function next(){
+   let value=0,shift=0,part;
+   do{
+    if(index>=encoded.length||shift>25)throw new Error('preview-shape');
+    part=encoded.charCodeAt(index++)-63;if(part<0||part>63)throw new Error('preview-shape');
+    value|=(part&31)<<shift;shift+=5;
+   }while(part>=32);
+   return value&1?~(value>>1):value>>1;
+  }
+  while(index<encoded.length){
+   lat+=next();lng+=next();const point={lat:lat/1e6,lng:lng/1e6};
+   if(point.lat< -35.2||point.lat> -34.7||point.lng<138.35||point.lng>138.8)throw new Error('preview-region');
+   points.push(point);
+  }
+  if(points.length<3)throw new Error('preview-shape');
+  return points;
+ }
+ async function getCbdPreview(suburb,origin){
+  const response=await root.fetch('/api/public/cbd-preview?'+new URLSearchParams({suburb}),{credentials:'same-origin'});
+  if(!response.ok)throw new Error('preview-unavailable');
+  const {shape,distanceMeters}=await response.json();
+  const path=decodePreview(shape);
+  const near=(a,b)=>Math.abs(a.lat-b.lat)<=.0015&&Math.abs(a.lng-b.lng)<=.0015;
+  if(!near(path[0],origin)||!near(path[path.length-1],cbd)||!Number.isFinite(distanceMeters))throw new Error('preview-endpoints');
+  return {path,distanceMeters,indicative:true};
+ }
+ async function resilientCbdRoute(api,origin,suburb,{liveMs=6500,previewMs=3500}={}){
+  try{return await deadline(loadCbdRoute(api,origin),liveMs);}
+  catch{return deadline(getCbdPreview(suburb,origin),previewMs);}
+ }
  function routeSummary(route){
   const details=[];
   if(Number.isFinite(route.distanceMeters)&&route.distanceMeters>0)details.push(`${(route.distanceMeters/1000).toFixed(1)} km`);
   if(Number.isFinite(route.durationMillis)&&route.durationMillis>0)details.push(`approximately ${Math.max(1,Math.round(route.durationMillis/60000))} min`);
-  return details.length?`Driving to ${cbdLabel}: ${details.join(' · ')}.`:`Driving route to ${cbdLabel} shown on the map.`;
+  const prefix=route.indicative?'Indicative drive to':'Driving to';
+  return details.length?`${prefix} ${cbdLabel}: ${details.join(' · ')}.`:`Driving route to ${cbdLabel} shown on the map.`;
  }
  function loadBoundaries(){if(!boundariesPromise)boundariesPromise=deadline(root.fetch('/suburb-boundaries.geojson')).then(response=>{if(!response.ok)throw new Error('boundary');return response.json();}).catch(error=>{boundariesPromise=null;throw error;});return boundariesPromise;}
  function suburbBoundary(collection,name){return collection?.features?.find(feature=>feature.properties?.suburb===name.toUpperCase()&&feature.geometry?.type==='Polygon') || null;}
@@ -75,7 +111,7 @@
    toolsToggle?.addEventListener('click',()=>setToolsOpen(toolsPanel.hidden));
    toolsPanel?.addEventListener('keydown',event=>{if(event.key==='Escape'){setToolsOpen(false);toolsToggle.focus();}});
    let origin;
-   let api,map,info,initializing,boundaryPoints=[],overlays=[],lastView='Overview',failed=false;
+   let api,map,info,Polyline,initializing,boundaryPoints=[],overlays=[],lastView='Overview',failed=false;
    // Keep a plain Maps link independent of the preview API and its credentials.
    const directionsLink=text('a','Open CBD directions in Google Maps');
    const directionsHint=text('span','');
@@ -97,7 +133,7 @@
    async function load(){
     if(map)return;if(initializing)return initializing;
     initializing=(async()=>{
-     const config=await loadGoogle(doc);api=config.api;origin=config.properties[panel.dataset.suburbMap];if(!origin)throw new Error('property-configuration');const {Map:GoogleMap,InfoWindow}=await api.importLibrary('maps');
+     const config=await loadGoogle(doc);api=config.api;origin=config.properties[panel.dataset.suburbMap];if(!origin)throw new Error('property-configuration');const {Map:GoogleMap,InfoWindow,Polyline:GooglePolyline}=await api.importLibrary('maps');Polyline=GooglePolyline;
      canvas.replaceChildren();
      map=new GoogleMap(canvas,{center,zoom:14,minZoom:10,maxZoom:18,mapTypeId:'hybrid',renderingType:'RASTER',gestureHandling:'greedy',tilt:0,streetViewControl:false,mapTypeControl:false,rotateControl:false,fullscreenControl:true,zoomControl:true,clickableIcons:false});
      info=new InfoWindow();
@@ -126,7 +162,7 @@
    const controller=createViewController({load,
     loading(view){lastView=view;failed=false;retry.hidden=true;setDirections(view);panel.setAttribute('aria-busy','true');buttons.forEach(b=>b.toggleAttribute('data-map-pending',b.dataset.mapView===view));setStatus(view==='Overview'?`Loading ${name} satellite map…`:`Finding ${view===cbdView?'a driving route to Adelaide CBD':view.toLowerCase()+' near '+name}…`);},
     async nearby(view){const {Place,SearchNearbyRankPreference}=await api.importLibrary('places');const response=await deadline(Place.searchNearby({fields:['displayName','location','formattedAddress','attributions'],locationRestriction:{center:origin,radius:2500},includedTypes:types[view],rankPreference:SearchNearbyRankPreference.DISTANCE,maxResultCount:6}));return response.places || [];},
-    async route(){if(lastView===cbdView)setDirections(cbdView);return deadline(loadCbdRoute(api,origin));},
+    async route(){if(lastView===cbdView)setDirections(cbdView);return resilientCbdRoute(api,origin,panel.dataset.suburbMap);},
     paint(view,data){
      clear();panel.removeAttribute('aria-busy');buttons.forEach(b=>{b.setAttribute('aria-pressed',String(b.dataset.mapView===view));b.removeAttribute('data-map-pending');});
 
@@ -134,9 +170,14 @@
      if(view===cbdView){
       setDirections(view);
       const path=data.path.map(point=>({lat:point.lat,lng:point.lng}));
-      overlays.push(new api.Polyline({map,path,strokeColor:'#2769c9',strokeOpacity:1,strokeWeight:5}));
+      overlays.push(new (Polyline || api.Polyline)({map,path,strokeColor:'#2769c9',strokeOpacity:1,strokeWeight:5}));
       boundsFor(path);dot(cbd,cbdLabel,'#2769c9',10);
-      setStatus(routeSummary(data));results.append(text('p','Indicative driving route from the marked house. Travel time varies.'));
+      setStatus(routeSummary(data));
+      if(data.indicative){
+       const credits=text('p','Road data: '),link=text('a','© OpenStreetMap contributors');
+       link.href='https://www.openstreetmap.org/copyright';link.target='_blank';link.rel='noopener noreferrer';credits.append(link);
+       results.append(text('p','Typical route from the marked house. For live travel times and directions, use Google Maps.'),credits);
+      }else results.append(text('p','Indicative driving route from the marked house. Travel time varies.'));
       for(const warning of data.warnings || [])results.append(text('p',warning));return;
      }
      const places=data.filter(p=>p.location);setStatus(places.length?`${places.length} ${view.toLowerCase()} places near ${name}. Tap a place to locate it.`:`No ${view.toLowerCase()} places found within 2.5 km. Try another category.`);
@@ -159,7 +200,7 @@
    controllers.push(controller);
   }return controllers;
  }
- if(typeof module!=='undefined'&&module.exports)module.exports={initSuburbMaps,createViewController,suburbBoundary,cbdDirectionsUrl,loadCbdRoute,routeSummary};
+ if(typeof module!=='undefined'&&module.exports)module.exports={initSuburbMaps,createViewController,suburbBoundary,cbdDirectionsUrl,loadCbdRoute,routeSummary,resilientCbdRoute};
  root.initSakanSuburbMaps=initSuburbMaps;
  if(root.document){if(root.document.readyState==='loading')root.document.addEventListener('DOMContentLoaded',()=>initSuburbMaps(root.document),{once:true});else initSuburbMaps(root.document);}
 })(typeof window!=='undefined'?window:globalThis);

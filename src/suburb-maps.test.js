@@ -151,3 +151,66 @@ test('if satellite maps load but route calculation fails, all three exact-pin li
  await Promise.all(controllers.map(c=>c.select('Overview')));
  for(const {dom} of cards)assert.equal(dom['[data-map-results]'].previous.hidden,true);
 });
+
+
+function encodeFixture(points){
+ let prevLat=0,prevLng=0,out='';
+ function n(num){let v=num<0?~(num<<1):num<<1;while(v>=32){out+=String.fromCharCode((32|(v&31))+63);v>>=5;}out+=String.fromCharCode(v+63);}
+ for(const {lat,lng} of points){const y=Math.round(lat*1e6),x=Math.round(lng*1e6);n(y-prevLat);n(x-prevLng);prevLat=y;prevLng=x;}
+ return out;
+}
+
+test('a rejected or stalled live route falls back to a same-origin route ending at the CBD',async()=>{
+ const origin={lat:-34.901,lng:138.551},end={lat:-34.9285,lng:138.6007};
+ const fixture={shape:encodeFixture([origin,{lat:-34.925,lng:138.58},end]),distanceMeters:7200};
+ const requests=[];
+ const {resilientCbdRoute,routeSummary}=client({fetch:async(url,opts)=>{requests.push([url,opts.credentials]);return {ok:true,json:async()=>fixture};}});
+ const api=(impl)=>({importLibrary:async()=>({Route:{computeRoutes:impl}})});
+ const failed=await resilientCbdRoute(api(async()=>{throw new Error('Maps blocked');}),origin,'clapham');
+ const timedOut=await resilientCbdRoute(api(()=>new Promise(()=>{})),origin,'fulham',{liveMs:5});
+ assert.equal(failed.indicative,true);assert.equal(timedOut.indicative,true);
+ assert.deepEqual({...timedOut.path[0]},origin);assert.deepEqual({...timedOut.path[timedOut.path.length-1]},end);
+ assert.match(routeSummary(timedOut),/Indicative drive to Adelaide CBD: 7\.2 km/);
+ assert.deepEqual(requests,[['/api/public/cbd-preview?suburb=clapham','same-origin'],['/api/public/cbd-preview?suburb=fulham','same-origin']]);
+ const direct={path:[origin,end]};assert.equal(await resilientCbdRoute(api(async()=>({routes:[direct]})),origin,'fulham'),direct);
+ assert.equal(requests.length,2);
+ await assert.rejects(resilientCbdRoute(api(async()=>{throw new Error('Maps blocked');}),{lat:-34.941,lng:138.51},'fulham'),/preview-endpoints/);
+});
+
+test('preview polylines render with attribution when the satellite map loads but live directions fail',async()=>{
+ const {cards,doc}=mapFixtures();
+ const points=Object.fromEntries(cards.map(({slug},i)=>[slug,{lat:-34.91-i/100,lng:138.51+i/100}]));
+ const draws=[];
+ class GoogleMap {constructor(canvas){canvas.mapLoaded=true;} addListener(){} setCenter(){} setZoom(){} fitBounds(){} getZoom(){return 14;}}
+ class Polyline {constructor({path}){draws.push(path);}setMap(){}}
+ class NoopCircle {addListener(){}setMap(){}}
+ const api={
+  async importLibrary(name){
+   if(name==='maps')return {Map:GoogleMap,Polyline,InfoWindow:class{close(){}}};
+   if(name==='routes')return {Route:{async computeRoutes(){throw new Error('live route unavailable');}}};
+  },
+  OverlayView:class{setMap(){}},LatLngBounds:class{extend(){}},Circle:NoopCircle,event:{addListenerOnce(_map,_event,fn){fn();}},
+ };
+ const env={google:{maps:api},fetch:async path=>{
+  if(path==='/api/public/maps-config')return {ok:true,json:async()=>({key:'AIza'+'a'.repeat(35),properties:points})};
+  if(path.startsWith('/api/public/cbd-preview?')){
+   const from=points[new URL(path,'https://sakanlodge.test').searchParams.get('suburb')];
+   const shape=encodeFixture([from,{lat:-34.932,lng:138.58},{lat:-34.9285,lng:138.6007}]);
+   return {ok:true,json:async()=>({shape,distanceMeters:8400})};
+  }
+  return {ok:false};
+ },IntersectionObserver:class{observe(){}}};
+ const context={module:{exports:{}},URLSearchParams,setTimeout,clearTimeout,...env};
+ context.globalThis=context;doc.head={appendChild(){context.sakanMapsLoaded();}};
+ vm.runInNewContext(mapScript,context);
+ const controllers=context.module.exports.initSuburbMaps(doc);
+ await Promise.all(controllers.map(c=>c.select('CBD route')));
+ assert.equal(draws.length,3);
+ for(const {dom} of cards){
+  assert.match(dom['[data-map-status]'].textContent,/Indicative drive to Adelaide CBD/);
+  assert.equal(dom['[data-map-retry]'].hidden,true);
+  const results=dom['[data-map-results]'];
+  assert.equal(results.items[1].items[0].href,'https://www.openstreetmap.org/copyright');
+  assert.equal(results.previous.hidden,false);
+ }
+});

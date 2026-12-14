@@ -6,6 +6,7 @@ import {legacyLedgerPath} from './ledger-routing.js';
 import { enquiriesApi } from './enquiries-api.js';
 import { processIncomingAlerts } from './incoming-alerts.js';
 import {publicMapProperties} from './public-map-config.js';
+import {publicCbdPreview} from './public-cbd-preview.js';
 import { rentInvoiceApi, processRentInvoices } from './rent-invoice-api.js';
 import { reviewsApi, reviewsEnabled } from './reviews-api.js';
 import { renderReviewSection } from './reviews.js';
@@ -66,6 +67,11 @@ async function handleRequest(request, env) {
     if(pathname==='/favicon.ico') return Response.redirect(new URL('/sakan-logo-circle-main.png', url).href,301);
 
     if(pathname==='/api/rent-invoices/pdf'||pathname==='/api/rent-invoices/preview')return rentInvoiceApi(request,env);
+    if(pathname==='/api/public/cbd-preview') {
+      if(request.method!=='GET')return new Response('Method not allowed',{status:405,headers:{allow:'GET'}});
+      const route=publicCbdPreview(env,url.searchParams.get('suburb'));
+      return Response.json(route,{status:route?200:404,headers:{'cache-control':'no-store','x-content-type-options':'nosniff'}});
+    }
     if(pathname==='/api/public/maps-config') {
       if(request.method!=='GET')return new Response('Method not allowed',{status:405,headers:{allow:'GET'}});
       // This deliberately publishes only the website-restricted browser key.
