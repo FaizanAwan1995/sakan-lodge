@@ -1,3 +1,4 @@
+import { reminderExclusions } from '../../tenant-hold.js';
 import { isActive } from '../../ledger.js';
 import { tenantReference } from '../../tenant-model.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -68,8 +69,10 @@ export default function TenantCommunications({ db, today }) {
     setMessage(templates[value].body);
     setPreview(false);
   };
-  const tenants = useMemo(() => db.people.filter((p) => p.start_date <= today && isActive(p, today)), [db.people, today]);
-  const recipients = useMemo(() => eligibleRecipients(db.people, today, ''), [db.people, today]);
+  const excluded = useMemo(() => template === 'rentReminder' ? reminderExclusions(db.people,today) : new Set(), [db.people,today,template]);
+  const available = useMemo(() => db.people.filter(p => !excluded.has(p.email?.trim().toLowerCase())), [db.people,excluded]);
+  const tenants = useMemo(() => available.filter((p) => p.start_date <= today && isActive(p, today)), [available, today]);
+  const recipients = useMemo(() => eligibleRecipients(available, today, ''), [available, today]);
   const chosen = recipients.filter((p) => selected.includes(String(p.id)));
   const propertyGroups = db.properties.map((property) => {
     const residents = tenants.filter((person) => String(person.property_id) === String(property.id));
@@ -85,7 +88,7 @@ export default function TenantCommunications({ db, today }) {
   };
   const customEmails = customRecipients.split(/[;,\s]+/).map((email) => email.trim().toLowerCase()).filter(Boolean);
   const invalidCustomEmails = customEmails.filter((email) => !isValidTenantEmail(email));
-  const emailList = [...new Set([...uniqueRecipientEmails(chosen), ...customEmails])];
+  const emailList = [...new Set([...uniqueRecipientEmails(chosen), ...customEmails])].filter(email => !excluded.has(email));
   const draft = { recipients: emailList, subject: subject.trim(), body: message.trim() };
   const draftKey = JSON.stringify(draft);
   const reviewed = preview && preview.draftKey === draftKey;
@@ -204,6 +207,7 @@ export default function TenantCommunications({ db, today }) {
         <option value="onboarding">Tenant onboarding (form pending)</option>
       </select>
     </label>
+    {excluded.size > 0 && <p role="status">Rent reminders exclude addresses on hold, including manually added addresses.</p>}
     {template !== 'general' && <p>Review and replace all bracketed placeholders before sending. Receipts must be checked against the recorded payment. Inspection notices must meet applicable notice requirements.</p>}
     <label>Subject<input value={subject} onChange={(e) => { setSubject(e.target.value); setPreview(false); }} placeholder="e.g. Property notice" /></label>
     <label>Message<textarea rows={7} value={message} onChange={(e) => { setMessage(e.target.value); setPreview(false); }} placeholder="Write your message to tenants" /></label>

@@ -1,3 +1,4 @@
+import { onHold } from './tenant-hold.js';
 import EnquiryInbox from './features/enquiries/EnquiryInbox.jsx';
 import {bedReference,bedChoices} from './bed-assignments.js';
 import {startSessionResume} from './session-resume.js';
@@ -319,7 +320,9 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
   const accounts = householdRows(d.people);
   const [tenantSearch,setTenantSearch]=useState(()=>sessionStorage.getItem('homeTenantSearch') || '');
   useEffect(()=>{sessionStorage.setItem('homeTenantSearch',tenantSearch);},[tenantSearch]);
-  const behind = accounts.filter((p) => p.owed > 0.005).sort((a, b) => b.daysLate - a.daysLate || b.owed - a.owed);
+  const outstanding = accounts.filter(p => p.owed > 0.005);
+  const held = accounts.filter(p => onHold(p,today));
+  const behind = outstanding.filter(p => !onHold(p,today)).sort((a, b) => b.daysLate - a.daysLate || b.owed - a.owed);
   const bonds = sum(d.people, (p) => p.bond_held);
   const legacyBonds = sum(d.people, (p) => p.legacy_bond_declared);
   const props = [...db.properties].sort((a, b) => a.name.localeCompare(b.name));
@@ -427,17 +430,23 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
           </>
         );
       case 'balanceHero':
-        return <div className="hero"><small>Resident balances outstanding</small><b>{fmt(sum(behind, (p) => p.owed))}</b><small>Includes rent and resident utility charges.</small></div>;
+        return <div className="hero"><small>Resident balances outstanding</small><b>{fmt(sum(outstanding, (p) => p.owed))}</b><small>Includes rent and resident utility charges.</small></div>;
       case 'attention':
         return (
           <>
+            {held.length > 0 && <><h2>On hold</h2>{held.map(p =>
+              <div className="tenant-action-row" key={p.id}>
+                <button className="tenant-account-link" onClick={()=>openTenant(p.id)}>
+                  <span>{p.name}<small>Returns {nice(p.hold_until)}</small></span><b>{fmt(p.owed)}</b>
+                </button>
+              </div>)}</>}
             <h2>Needs attention</h2>
             {behind.length ? behind.map((p) => (
               <div className="tenant-action-row" key={p.id}>
                 <button className="tenant-account-link" onClick={() => openTenant(p.id)}><span>{p.name}<small>{d.props[p.property_id]?.name} · {p.daysLate ? `${p.daysLate} day${p.daysLate > 1 ? 's' : ''} late` : 'due today'}</small></span><b className="err">{fmt(p.owed)}</b></button>
                 <button className="small" onClick={() => quickPayment(p.id)}>Record payment</button>
               </div>
-            )) : <p className="muted">Everyone is square.</p>}
+            )) : <p className="muted">No rent follow-ups today.</p>}
           </>
         );
       case 'repairFollowUps':
@@ -476,7 +485,7 @@ function Today({ db, d, today, go, openTenant, quickPayment }) {
     }
   };
 
-  const visibleSections = visibleTodaySections(sectionOrder, { behind, followups, leaseReviews });
+  const visibleSections = visibleTodaySections(sectionOrder, { behind: [...behind,...held], followups, leaseReviews });
   const orderedSections = visibleSections.includes('balanceHero') ? ['balanceHero', ...visibleSections.filter((sectionId) => sectionId !== 'balanceHero')] : visibleSections;
 
   return (
@@ -580,6 +589,7 @@ function Rooms({ db, d, today, reload, residentId, go, openTenant }) {
                           <small>{x.legacy_bond_declared ? `Bond ${fmt(x.bond)} marked paid in previous records ·` : `Bond received ${fmt(x.bond_paid)} / ${fmt(x.bond)} expected ·`} <span className={x.legacy_bond_declared ? 'muted' : bondToneClass}>{x.legacy_bond_declared ? 'Bond marked paid — original receipt not recorded' : bondStatusLabel(x.bond_status)}</span></small>
 
                         </span>
+                        {onHold(x,today) && <small>On hold until {nice(x.hold_until)}</small>}
                         {x.owed > 0 ? <b className="err">{fmt(x.owed)} owed</b> : x.credit > 0 ? <small className="ok">{fmt(x.credit)} credit</small> : null}
                       </button>
 

@@ -1,3 +1,5 @@
+import { holdStatus } from '../../tenant-hold.js';
+import { isActive, d2n, n2d } from '../../ledger.js';
 import {staffAgreementCopy} from '../../staff-agreement-copy.js';
 import ApplicantDetails from '../reservations/ApplicantDetails.jsx';
 import {bedReference} from '../../bed-assignments.js';
@@ -110,6 +112,8 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
   return <section className="tenant-account">
     <button type="button" className="small" onClick={onRemoved}>← {backLabel}</button>
     <div className="between screen-heading"><div><h1>{person.name}</h1><p>{status} · {property?.name || 'Unassigned property'} · {bedReference(room,person.bed_number) || 'No room'}</p></div><button type="button" onClick={onEdit}>Edit details</button></div>
+    {raw && !raw.billing_account_id && isActive(raw,today) &&
+      <TenantHold key={[raw.id,raw.hold_from,raw.hold_until,today].join('/')} person={raw} today={today} reload={reload} />}
     <section className="card tenant-essential"><div className="between"><h2>Tenant overview</h2><span className="tenant-reference">{tenantReference(person)}</span></div><dl className="tenant-facts"><div><dt>Email</dt><dd>{person.email?<a href={`mailto:${person.email}`}>{person.email}</a>:<button className="link" onClick={onEdit}>Add email</button>}</dd></div><div><dt>Phone</dt><dd>{person.phone?<a href={`tel:${person.phone}`}>{person.phone}</a>:<button className="link" onClick={onEdit}>Add phone</button>}</dd></div><div><dt>Room & property</dt><dd>{property?.name||'Unassigned'} · {bedReference(room,person.bed_number)||'No room'}</dd></div><div><dt>Agreed rent</dt><dd>{person.stay_type==='long'?`${fmt(terms.weekly_rate)} / week · ${fmt(terms.weekly_rate*2)} / fortnight`:`${fmt(person.nightly_rate)} / night`} {person.stay_type==='long'&&!person.checked_out_at&&<button type="button" className="small" onClick={()=>jumpToAccount('billing')}>Update rent</button>}</dd></div><div><dt>Check-in</dt><dd>{nice(person.start_date)}</dd></div><div><dt>Departure</dt><dd>{occupancyEnd(person)?nice(occupancyEnd(person)):'Ongoing stay'}</dd></div><div><dt>Bond</dt><dd>{fmt(person.bond_held)} held · {fmt(person.bond)} expected</dd></div><div><dt>Last recorded rent payment</dt><dd>{latest?`${fmt(latest.amount)} · ${nice(latest.date)} · ${latest.method}`:'No recorded rent payment'}</dd></div></dl>{person.paid_up_to&&<p className="muted">Imported paid-through baseline: {nice(person.paid_up_to)}. Later recorded payments are listed separately below.</p>}{person.legacy_bond_declared>0&&<p className="muted">Bond marked paid in the old profile; original receipt needs reconciliation.</p>}<div className="account-actions"><button className="primary" onClick={()=>setPastInvoice(true)}>Generate past fortnight invoice</button>{latest&&<button className="primary" onClick={()=>setReceipt(latest)}>Create / email invoice for last payment</button>}<button className="primary" onClick={()=>setTab('invoices')}>Invoices · download &amp; email</button></div></section>
     <LedgerTabs label="Tenant account sections" tabs={ACCOUNT_TABS} selected={tab} onSelect={setTab}>
     {tab==='account' && <>
@@ -162,4 +166,44 @@ export default function TenantAccount({ person, db, today, reload, onEdit, onSch
     {bondReceipt && <AccountPayment person={person} db={db} today={today} reload={reload} initialKind="bond" onClose={()=>setBondReceipt(false)}/>}
     {error && <p role="alert" className="err">{error}</p>}
   </section>;
+}
+
+function TenantHold({ person, today, reload }) {
+  const status = holdStatus(person,today);
+  const [editing,setEditing] = useState(false);
+  const [busy,setBusy] = useState(false);
+  const [from,setFrom] = useState(status ? person.hold_from : (person.start_date > today ? person.start_date : today));
+  const [until,setUntil] = useState(status ? person.hold_until : '');
+  const earliest = n2d(d2n(from || today)+1);
+  const valid = from && from >= person.start_date && until >= earliest && until > today &&
+    (!person.end_date || until <= person.end_date);
+  async function saveHold(clear) {
+    if (busy || (!clear && !valid)) return;
+    setBusy(true);
+    try {
+      const changes = clear ? {hold_from:null,hold_until:null} : {hold_from:from,hold_until:until};
+      const reason = clear ? 'Removed rent follow-up hold' : 'Paused rent follow-up from '+from+' until '+until;
+      if (await updateTenantDetails(person,changes,reason)) {
+        setEditing(false);
+        await reload();
+      }
+    } finally { setBusy(false); }
+  }
+  if (!editing) return <div className="screen-actions" style={{marginBottom:'1rem'}}>
+    {status && <strong>{status} · {nice(person.hold_from)} – returns {nice(person.hold_until)}</strong>}
+    <button type="button" disabled={busy} onClick={()=>setEditing(true)}>{status ? 'Edit hold' : 'Put on hold'}</button>
+    {status && <button type="button" disabled={busy} onClick={()=>saveHold(true)}>{status === 'Scheduled' ? 'Cancel hold' : 'Resume now'}</button>}
+  </div>;
+  return <form className="card" onSubmit={e=>{e.preventDefault();saveHold(false);}}>
+    <h2>Hold rent follow-up</h2>
+    <p>Hide overdue alerts and exclude this account from rent reminders. Rent continues, the room stays assigned and existing dues remain.</p>
+    <label>First day on hold<input type="date" required min={person.start_date} value={from} onChange={e=>setFrom(e.target.value)} /></label>
+    <label>Return date<input type="date" required min={earliest > today ? earliest : n2d(d2n(today)+1)} max={person.end_date || undefined} value={until} onChange={e=>setUntil(e.target.value)} /></label>
+    <p className="muted">Follow-up resumes on the return date, Adelaide time.</p>
+    {until && !valid && <p role="alert">Choose a future return after the start of the hold and within the stay.</p>}
+    <div className="screen-actions">
+      <button className="primary" disabled={busy || !valid}>Save hold</button>
+      <button type="button" disabled={busy} onClick={()=>{setFrom(status ? person.hold_from : (person.start_date > today ? person.start_date : today));setUntil(status ? person.hold_until : '');setEditing(false);}}>Cancel</button>
+    </div>
+  </form>;
 }
