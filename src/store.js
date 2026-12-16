@@ -387,6 +387,13 @@ export async function updateTenantDetails(expected, changes, reason = '') {
       const current = db.people.find(p => p.id === expected.id);
       if (!current || JSON.stringify(current) !== JSON.stringify(expected)) throw new Error('This tenant changed. Return to the account and review the latest details before editing.');
       if (reason.trim().length < 5) throw new Error('Enter a reason for this change.');
+      const day = todayStr();
+      if ('hold_from' in changes && current.hold_from && current.hold_from < day &&
+          (current.hold_until <= day || !changes.hold_from)) {
+        current.rent_hold_history = [...(current.rent_hold_history || []), {
+          hold_from:current.hold_from, hold_until:current.hold_until < day ? current.hold_until : day
+        }];
+      }
       Object.assign(current, changes);
       auditLocal(db, `updated tenant ${current.name}`);
       Object.assign(db.audit[0], {tenant_id:current.id,tenant_name:current.name,entity_table:'people',entity_id:current.id, before_values:expected, after_values:{...current}, reason});

@@ -574,7 +574,7 @@ function Rooms({ db, d, today, reload, residentId, go, openTenant }) {
               <div className="card" key={r.id}>
                 <div className="between room-summary">
                   <button className="link" onClick={() => setEdit({ type: 'room', data: r })}>{r.label} · {assigned.filter(x => x.start_date <= today).length}/{r.capacity}{assigned.some(x => x.start_date > today) ? ` · ${assigned.filter(x => x.start_date > today).length} booked` : ''}</button>
-                  <span>{fmt(sum(assigned.filter((x) => x.start_date <= today && x.stay_type === 'long'), (x) => L.billingTermsAt(x,today).weekly_rate))}/wk{owed > 0 && <span className="err"> · {fmt(owed)} owed</span>}</span>
+                  <span>{fmt(sum(assigned.filter((x) => x.start_date <= today && !onHold(x,today) && x.stay_type === 'long'), (x) => L.billingTermsAt(x,today).weekly_rate))}/wk{owed > 0 && <span className="err"> · {fmt(owed)} owed</span>}</span>
                 </div>
                 {r.capacity>1 && !units.some(person => person.householdMembers?.length === r.capacity - 1) && <p className="muted">{Array.from({length:r.capacity},(_,i)=>{const n=i+1;const p=assigned.find(x=>Number(x.bed_number)===n&&x.start_date<=today);return `${bedReference(r,n)} · ${p?p.name:'Unassigned'}`;}).join(' | ')}</p>}
                 {occ.map((x) => {

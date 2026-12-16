@@ -30,6 +30,23 @@ export function isActive(p, today) {
   return !(p.checked_out_at && new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Adelaide"}).format(new Date(p.checked_out_at)) <= today) && (!p.end_date || p.end_date > today);
 }
 
+// All intervals exclude the return day. Retain the original price and cycle boundaries.
+function billableSegments(person, start, end) {
+  let segments = [[start,end]];
+  for (const h of [...(person.rent_hold_history || []),person]) {
+    if (!h.hold_from || !h.hold_until || h.hold_from >= h.hold_until) continue;
+    const from = d2n(h.hold_from), until = d2n(h.hold_until);
+    segments = segments.flatMap(([a,b]) => {
+      if (from >= b || until <= a) return [[a,b]];
+      const remaining = [];
+      if (a < from) remaining.push([a,from]);
+      if (until < b) remaining.push([until,b]);
+      return remaining;
+    });
+  }
+  return segments;
+}
+
 /** Rent charges for one person, due on or before asOf. Derived, never stored (spec §4). */
 export function rentCharges(person, property, asOf) {
   const out = [];
@@ -37,6 +54,17 @@ export function rentCharges(person, property, asOf) {
   if (person.checked_out_at && new Intl.DateTimeFormat("en-CA",{timeZone:"Australia/Adelaide"}).format(new Date(person.checked_out_at)) < person.start_date) return out;
   const lim = d2n(asOf);
   const base = { kind: 'rent', person_id: person.id, derived: true };
+
+  function addPeriod(start,end,price,note) {
+    for (const [a,b] of billableSegments(person,start,end)) {
+      if (a > lim) continue;
+      const full = a === start && b === end;
+      // Round integer cents once for each separately due segment.
+      const amount = full ? price : Math.round(Math.round(price*100)*(b-a)/(end-start))/100;
+      out.push({...base, period_start:n2d(a), period_end:n2d(b-1), due_date:n2d(a), amount,
+        note:full ? note : 'Rent excluding hold, '+(b-a)+' day(s)'});
+    }
+  }
 
   if (person.stay_type === 'short' || person.stay_type === 'per_night') {
     // Rule 3.4: one charge for the whole booking at the nightly rate.
@@ -46,7 +74,7 @@ export function rentCharges(person, property, asOf) {
     const covered = person.paid_up_to && d2n(person.paid_up_to) >= s;
     if (!covered && s <= lim) {
       const amt = num(person.first_charge_amount) ?? money(nights * (+person.nightly_rate || 0));
-      out.push({ ...base, period_start: n2d(s), period_end: n2d(e - 1), due_date: n2d(s), amount: amt, note: `${nights} night(s)` });
+      addPeriod(s,s+nights,amt,`${nights} night(s)`);
     }
     return out;
   }
@@ -81,7 +109,7 @@ export function rentCharges(person, property, asOf) {
       note = days === 14 ? 'Fortnight' : `Final part period, ${days} day(s)`;
       if (person.rent_cycle_anchor && first && !person.paid_up_to && s === d2n(person.start_date) && s >= d2n(LEDGER_START)) amt = num(person.first_charge_amount) ?? amt;
     }
-    out.push({ ...base, period_start: n2d(s), period_end: n2d(pe - 1), due_date: n2d(s), amount: amt, note });
+    addPeriod(s,pe,amt,note);
     s = pe;
     first = false;
   }
@@ -205,14 +233,15 @@ export function defaultRentForPeriod(person, property, start, end) {
   const activeStart = Math.max(d2n(person.start_date || start), d2n(start));
   const activeEndExclusive = Math.min(person.end_date ? d2n(person.end_date) : d2n(end) + 1, d2n(end) + 1);
   if (activeEndExclusive <= activeStart) return 0;
+  const periods = billableSegments(person,activeStart,activeEndExclusive);
 
   if (person.stay_type === 'short' || person.stay_type === 'per_night') {
-    return money((+person.nightly_rate || 0) * (activeEndExclusive - activeStart));
+    return money((+person.nightly_rate || 0) * periods.reduce((n,[a,b])=>n+b-a,0));
   }
 
   if (person.stay_type === 'long') {
     let total = 0;
-    for (let day=activeStart;day<activeEndExclusive;day++) total += (+billingTermsAt(person,n2d(day)).weekly_rate || 0)/7;
+    for (const [a,b] of periods) for (let day=a;day<b;day++) total += (+billingTermsAt(person,n2d(day)).weekly_rate || 0)/7;
     return money(total);
   }
 

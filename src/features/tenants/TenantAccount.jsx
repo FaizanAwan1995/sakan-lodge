@@ -182,7 +182,7 @@ function TenantHold({ person, today, reload }) {
     setBusy(true);
     try {
       const changes = clear ? {hold_from:null,hold_until:null} : {hold_from:from,hold_until:until};
-      const reason = clear ? 'Removed rent follow-up hold' : 'Paused rent follow-up from '+from+' until '+until;
+      const reason = clear ? 'Ended or cancelled rent exemption' : 'Exempted rent from '+from+' until '+until;
       if (await updateTenantDetails(person,changes,reason)) {
         setEditing(false);
         await reload();
@@ -190,17 +190,18 @@ function TenantHold({ person, today, reload }) {
     } finally { setBusy(false); }
   }
   if (!editing) return <div className="screen-actions" style={{marginBottom:'1rem'}}>
-    {status && <strong>{status} · {nice(person.hold_from)} – returns {nice(person.hold_until)}</strong>}
+    {status && <strong>{status} · Rent-free from {nice(person.hold_from)} – returns {nice(person.hold_until)}</strong>}
     <button type="button" disabled={busy} onClick={()=>setEditing(true)}>{status ? 'Edit hold' : 'Put on hold'}</button>
     {status && <button type="button" disabled={busy} onClick={()=>saveHold(true)}>{status === 'Scheduled' ? 'Cancel hold' : 'Resume now'}</button>}
   </div>;
   return <form className="card" onSubmit={e=>{e.preventDefault();saveHold(false);}}>
-    <h2>Hold rent follow-up</h2>
-    <p>Hide overdue alerts and exclude this account from rent reminders. Rent continues, the room stays assigned and existing dues remain.</p>
-    <label>First day on hold<input type="date" required min={person.start_date} value={from} onChange={e=>setFrom(e.target.value)} /></label>
+    <h2>Rent-free hold</h2>
+    <p>No rent is charged from the first day on hold until the return date. The room stays assigned. Earlier dues and payments stay on the account.</p>
+    <label>First day on hold<input type="date" disabled={status === "On hold" && person.hold_from < today} required min={person.start_date} value={from} onChange={e=>setFrom(e.target.value)} /></label>
     <label>Return date<input type="date" required min={earliest > today ? earliest : n2d(d2n(today)+1)} max={person.end_date || undefined} value={until} onChange={e=>setUntil(e.target.value)} /></label>
-    <p className="muted">Follow-up resumes on the return date, Adelaide time.</p>
+    <p className="muted">Rent and follow-up resume on the return date, Adelaide time.</p>
     {until && !valid && <p role="alert">Choose a future return after the start of the hold and within the stay.</p>}
+    {valid && <p><strong>{d2n(until)-d2n(from)} rent-free day(s)</strong> · Part periods are prorated.</p>}
     <div className="screen-actions">
       <button className="primary" disabled={busy || !valid}>Save hold</button>
       <button type="button" disabled={busy} onClick={()=>{setFrom(status ? person.hold_from : (person.start_date > today ? person.start_date : today));setUntil(status ? person.hold_until : '');setEditing(false);}}>Cancel</button>
